@@ -4,11 +4,12 @@
 #include<common/triangle.hpp>
 #include<common/material.hpp>
 #include<vector>
-#include<iostream>
+#include<atomic>
 #include<cmath>
 #include<algorithm>
-#include<mutex>
-#include<thread>
+#include<cfloat>
+#include<cassert>
+
 class BVHNode {
 public:
 #pragma region buffer
@@ -18,21 +19,13 @@ public:
 	static std::vector<Triangle>glob_triangles;
 #pragma endregion
 private:
-	const int id;
-	BVHNode* l = NULL, * r = NULL, * p = NULL;
-	static int GetId(BVHNode* o);
-	static std::mutex new_node_lock;
-	void NewNode();
-	int CalMid(const int id, std::vector<int>& tri_ids);
-	void Build(const int l, const int r,const int depth, std::vector<int>& tri_ids);
+	static std::atomic<int> node_count;
+	static void BuildRange(const int id, const int l, const int r, const int depth,
+		std::vector<int>& tri_ids,
+		const std::vector<AABB>& tri_aabbs,
+		const std::vector<glm::vec3>& tri_centroids);
 public:
-	BVHNode(BVHNode* parent, const int id);
 	static void ClearVectors();
-	static void DeleteTree(BVHNode* root);
-	static BVHNode* Build();
-	void SetL(BVHNode* l);
-	void SetR(BVHNode* r);
-	void SetRangeL();
-	void SetRangeR();
-	int Verify(int depth, int& max_depth);
+	static void Build();
+	static int Verify(const int id, const int depth, int& max_depth);
 };

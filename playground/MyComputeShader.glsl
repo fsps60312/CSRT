@@ -67,113 +67,122 @@ mat3 GetTriangle(in int obj_id){
 	return tri;
 }
 
-void TriangleIntersect(inout Ray r,in int obj_id){
-	if(obj_id==r.pre_obj)return;
-	mat3 tri=GetTriangle(obj_id);
-	
-	vec3  o  = r.pos - tri[0],
-		  t1 = tri[1] - tri[0],
-		  t2 = tri[2] - tri[0];
-	
-	if(dot(cross(t1,t2),-r.dir)<0.0f)return;
-	/*
-	// Face Culling
-	if(dot(cross(t1, t2), -r.dir) < 0.0f)
-	{
-		continue;
-	}
-	*/
-	vec3 t_c=cross(t1,t2);
-	vec3 s1_c=cross(r.dir,t2);
-	vec3 s2_c=cross(r.dir,t1);
-	float t_i=dot(t_c,r.dir);
-	float s1_i=dot(s1_c,t1);
-	float s2_i=dot(s2_c,t2);
-	
-	if(t_i != 0.0f && s1_i!=0.0f && s2_i!=0.0f)
-	{
-		float s1 = dot(s1_c, o) / s1_i,
-			  s2 = dot(s2_c, o) / s2_i,
-			  t  = dot(t_c, -o) / t_i;
-		
-		if(t > 0.0f && t < r.t && s1 >= 0.0f && s2 >= 0.0f && s1+s2 <= 1.0f)
-		{
-			r.obj = obj_id;
-			r.t   = t;
-			r.uv  = vec2(s1,s2);
-		}
+void TriangleIntersect(inout Ray r, in int obj_id) {
+	if (obj_id == r.pre_obj) return;
+	const mat3 tri = GetTriangle(obj_id);
+
+	const vec3 t1 = tri[1] - tri[0];
+	const vec3 t2 = tri[2] - tri[0];
+	const vec3 pvec = cross(r.dir, t2);
+	const float det = dot(t1, pvec);
+
+	// Backface culling (det < 0) and parallel ray rejection (det == 0)
+	if (det <= 1e-8f) return;
+
+	const float inv_det = 1.0f / det;
+	const vec3 o = r.pos - tri[0];
+	const float s1 = dot(o, pvec) * inv_det;
+	if (s1 < 0.0f || s1 > 1.0f) return;
+
+	const vec3 qvec = cross(o, t1);
+	const float s2 = dot(r.dir, qvec) * inv_det;
+	if (s2 < 0.0f || s1 + s2 > 1.0f) return;
+
+	const float t = dot(t2, qvec) * inv_det;
+	if (t > 0.0f && t < r.t) {
+		r.obj = obj_id;
+		r.t   = t;
+		r.uv  = vec2(s1, s2);
 	}
 }
 
-float AABBIntersect(in Ray r, in int aabb_id){
-	// if(aabb_id==-1)return FLT_MAX;
-	// r.pos, r.dir
-	const mat2x3 aabb=buf_bvh_aabb[aabb_id];
-	const vec3 v1=(aabb[0]-r.pos)/r.dir;
-	const vec3 v2=(aabb[1]-r.pos)/r.dir;
-	const vec3 mn=min(v1,v2),mx=max(v1,v2);
-	const float mn_v=max(max(mn.x,mn.y),mn.z),mx_v=min(min(mx.x,mx.y),min(mx.z,r.t));
-	return mn_v<=mx_v?mn_v:FLT_MAX;
+vec3 SafeInvDir(in vec3 dir) {
+	return vec3(
+		abs(dir.x) < 1e-12f ? (dir.x >= 0.0f ? 1e12f : -1e12f) : 1.0f / dir.x,
+		abs(dir.y) < 1e-12f ? (dir.y >= 0.0f ? 1e12f : -1e12f) : 1.0f / dir.y,
+		abs(dir.z) < 1e-12f ? (dir.z >= 0.0f ? 1e12f : -1e12f) : 1.0f / dir.z
+	);
 }
 
-void BVHIntersect(inout Ray r){
-	//for(int i=0;i<tri_num;i++)TriangleIntersect(r,i);
-	int id=1;
-	uint goto_sibling=0;
-	while(true){
+float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in int aabb_id) {
+	const mat2x3 aabb = buf_bvh_aabb[aabb_id];
+	const vec3 v1 = (aabb[0] - ray_pos) * inv_dir;
+	const vec3 v2 = (aabb[1] - ray_pos) * inv_dir;
+	const vec3 mn = min(v1, v2);
+	const vec3 mx = max(v1, v2);
+	const float mn_v = max(max(mn.x, mn.y), max(mn.z, 0.0f));
+	const float mx_v = min(min(mx.x, mx.y), min(mx.z, max_t));
+	return mn_v <= mx_v ? mn_v : FLT_MAX;
+}
+
+void BVHIntersect(inout Ray r) {
+	const vec3 inv_dir = SafeInvDir(r.dir);
+	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return;
+	int id = 1;
+	uint goto_sibling = 0u;
+	while (true) {
 		// trace down
-		while(true){
-			const ivec3 node=buf_bvh_node[id];
-			if(node.x==-1){
-				for(int i=buf_bvh_range[id].x;i<=buf_bvh_range[id].y;i++)TriangleIntersect(r,i);
+		while (true) {
+			const ivec3 node = buf_bvh_node[id];
+			if (node.x == -1) {
+				const ivec2 range = buf_bvh_range[id];
+				for (int i = range.x; i <= range.y; i++) TriangleIntersect(r, i);
 				break;
 			}
-			const float tx=AABBIntersect(r,node.x);
-			const float ty=AABBIntersect(r,node.y);
-			if(min(tx,ty)==FLT_MAX)break;
-			id=tx<=ty?node.x:node.y;
-			goto_sibling<<=1;
-			if(max(tx,ty)!=FLT_MAX)goto_sibling|=1;
+			const float tx = AABBIntersect(r.pos, inv_dir, r.t, node.x);
+			const float ty = AABBIntersect(r.pos, inv_dir, r.t, node.y);
+			if (min(tx, ty) == FLT_MAX) break;
+			id = tx <= ty ? node.x : node.y;
+			goto_sibling <<= 1u;
+			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
 		}
-		// trace back
-		while(goto_sibling!=0&&(goto_sibling&1)==0){
-			goto_sibling>>=1;
-			id=buf_bvh_node[id].z;
+		// trace back (skip far siblings now culled by updated r.t)
+		while (true) {
+			while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
+				goto_sibling >>= 1u;
+				id = buf_bvh_node[id].z;
+			}
+			if (goto_sibling == 0u) return;
+			id ^= 1;
+			goto_sibling ^= 1u;
+			if (AABBIntersect(r.pos, inv_dir, r.t, id) != FLT_MAX) break;
 		}
-		if(goto_sibling==0)return;
-		id^=1;
-		goto_sibling^=1;
 	}
 }
 
-bool HitTest(in Ray r){
-	int id=1;
-	uint goto_sibling=0;
-	const float initial_t=r.t;
-	while(true){
+bool HitTest(in Ray r) {
+	const vec3 inv_dir = SafeInvDir(r.dir);
+	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return false;
+	int id = 1;
+	uint goto_sibling = 0u;
+	const float initial_t = r.t;
+	while (true) {
 		// trace down
-		while(true){
-			const ivec3 node=buf_bvh_node[id];
-			if(node.x==-1){
-				for(int i=buf_bvh_range[id].x;i<=buf_bvh_range[id].y;i++)TriangleIntersect(r,i);
-				if(r.t!=initial_t)return true;
+		while (true) {
+			const ivec3 node = buf_bvh_node[id];
+			if (node.x == -1) {
+				const ivec2 range = buf_bvh_range[id];
+				for (int i = range.x; i <= range.y; i++) {
+					TriangleIntersect(r, i);
+					if (r.t != initial_t) return true;
+				}
 				break;
 			}
-			const float tx=AABBIntersect(r,node.x);
-			const float ty=AABBIntersect(r,node.y);
-			if(min(tx,ty)==FLT_MAX)break;
-			id=tx<=ty?node.x:node.y;
-			goto_sibling<<=1;
-			if(max(tx,ty)!=FLT_MAX)goto_sibling|=1;
+			const float tx = AABBIntersect(r.pos, inv_dir, r.t, node.x);
+			const float ty = AABBIntersect(r.pos, inv_dir, r.t, node.y);
+			if (min(tx, ty) == FLT_MAX) break;
+			id = tx <= ty ? node.x : node.y;
+			goto_sibling <<= 1u;
+			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
 		}
 		// trace back
-		while(goto_sibling!=0&&(goto_sibling&1)==0){
-			goto_sibling>>=1;
-			id=buf_bvh_node[id].z;
+		while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
+			goto_sibling >>= 1u;
+			id = buf_bvh_node[id].z;
 		}
-		if(goto_sibling==0)return false;
-		id^=1;
-		goto_sibling^=1;
+		if (goto_sibling == 0u) return false;
+		id ^= 1;
+		goto_sibling ^= 1u;
 	}
 }
 
@@ -271,6 +280,7 @@ void main()
 	ivec2 pixel_coords = ivec2(gl_GlobalInvocationID.xy);
 	
 	ivec2 dims   = imageSize(img_output);
+	if (pixel_coords.x >= dims.x || pixel_coords.y >= dims.y) return;
 	vec3  dx     = normalize(cross(view, up));
     vec3  dy     = normalize(cross(view, dx));
 	vec3  center = eye + view * (dims.x / 2.0) / tan(fov / 2.0);

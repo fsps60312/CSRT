@@ -1,157 +1,226 @@
 #include<common/bvh_node.hpp>
-std::mutex BVHNode::new_node_lock;
+#include<thread>
+
+std::atomic<int> BVHNode::node_count(0);
 std::vector<glm::ivec3>BVHNode::glob_bvh_nodes;
 std::vector<AABB>BVHNode::glob_bvh_aabbs;
 std::vector<glm::ivec2>BVHNode::glob_tri_ranges;
 std::vector<Triangle>BVHNode::glob_triangles;
+
+namespace {
+	struct Bin {
+		glm::vec3 mn = glm::vec3(FLT_MAX);
+		glm::vec3 mx = glm::vec3(-FLT_MAX);
+		int count = 0;
+
+		inline void Add(const glm::vec3& bmn, const glm::vec3& bmx) {
+			mn = glm::min(mn, bmn);
+			mx = glm::max(mx, bmx);
+			count++;
+		}
+	};
+
+	inline float SurfaceArea(const glm::vec3& mn, const glm::vec3& mx) {
+		const glm::vec3 d = mx - mn;
+		return 2.0f * (d.x * d.y + d.x * d.z + d.y * d.z);
+	}
+}
+
 void BVHNode::ClearVectors() {
 	glob_bvh_nodes.clear();
 	glob_bvh_aabbs.clear();
 	glob_tri_ranges.clear();
 	glob_triangles.clear();
 }
-void BVHNode::DeleteTree(BVHNode* root) {
-	if (root == NULL)return;
-	DeleteTree(root->l);
-	DeleteTree(root->r);
-	delete root;
-}
 
-int BVHNode::GetId(BVHNode* o) { return o ? o->id : -1; }
-void BVHNode::SetL(BVHNode* l) { this->l = l; glob_bvh_nodes[id].x = GetId(l); }
-void BVHNode::SetR(BVHNode* r) { this->r = r; glob_bvh_nodes[id].y = GetId(r); }
-void BVHNode::SetRangeL() { glob_tri_ranges[id].x = (int)glob_triangles.size(); }
-void BVHNode::SetRangeR() { glob_tri_ranges[id].y = (int)glob_triangles.size() - 1; }
-
-int BVHNode::Verify(int depth,int &max_depth) {
+int BVHNode::Verify(const int id, const int depth, int& max_depth) {
 	max_depth = std::max(max_depth, depth);
-	if (l == NULL && r == NULL) {
+	const int l_id = glob_bvh_nodes[id].x;
+	const int r_id = glob_bvh_nodes[id].y;
+	if (l_id == -1 && r_id == -1) {
 		return 1;
-	} else if (l != NULL && r != NULL) {
-		assert(glob_bvh_nodes[l->id].z == id && glob_bvh_nodes[id].x == l->id);
-		assert(glob_bvh_nodes[r->id].z == id && glob_bvh_nodes[id].y == r->id);
-		assert(glob_tri_ranges[l->id].x == glob_tri_ranges[id].x);
-		assert(glob_tri_ranges[l->id].y + 1 == glob_tri_ranges[r->id].x);
-		assert(glob_tri_ranges[r->id].y == glob_tri_ranges[id].y);
-		return 1 + l->Verify(depth + 1, max_depth) + r->Verify(depth + 1, max_depth);
-	} else if (l != NULL && r == NULL) {
-		assert(glob_bvh_nodes[l->id].z == id && glob_bvh_nodes[id].x == l->id);
-		assert(glob_bvh_nodes[id].y == -1);
-		assert(glob_tri_ranges[l->id].x == glob_tri_ranges[id].x);
-		assert(glob_tri_ranges[l->id].y == glob_tri_ranges[id].y);
-		return 1 + l->Verify(depth + 1, max_depth);
-	} else {
-		assert(l == NULL && r != NULL);
-		assert(glob_bvh_nodes[id].x == -1);
-		assert(glob_bvh_nodes[r->id].z == id && glob_bvh_nodes[id].y == r->id);
-		assert(glob_tri_ranges[r->id].x == glob_tri_ranges[id].x);
-		assert(glob_tri_ranges[r->id].y == glob_tri_ranges[id].y);
-		return 1 + r->Verify(depth + 1, max_depth);
 	}
+	assert(l_id != -1 && r_id != -1);
+	assert((l_id ^ 1) == r_id);
+	assert(glob_bvh_nodes[l_id].z == id);
+	assert(glob_bvh_nodes[r_id].z == id);
+	assert(glob_tri_ranges[l_id].x == glob_tri_ranges[id].x);
+	assert(glob_tri_ranges[l_id].y + 1 == glob_tri_ranges[r_id].x);
+	assert(glob_tri_ranges[r_id].y == glob_tri_ranges[id].y);
+	return 1 + Verify(l_id, depth + 1, max_depth) + Verify(r_id, depth + 1, max_depth);
 }
 
-void BVHNode::NewNode() {
-	glob_bvh_nodes.push_back(glm::ivec3(-1));
-	glob_bvh_aabbs.push_back(AABB());
-	glob_tri_ranges.push_back(glm::ivec2(-1));
-}
+void BVHNode::BuildRange(
+	const int id,
+	const int l,
+	const int r,
+	const int depth,
+	std::vector<int>& tri_ids,
+	const std::vector<AABB>& tri_aabbs,
+	const std::vector<glm::vec3>& tri_centroids) {
 
-BVHNode::BVHNode(BVHNode* parent, const int id) :id(id), p(parent) {
-	while ((int)glob_bvh_nodes.size() <= id)NewNode();
-	glob_bvh_nodes[id].z = GetId(p);
-}
-
-void BVHNode::Build(const int l, const int r,const int depth, std::vector<int>& tri_ids) {
 	assert(0 <= l && l <= r && r < (int)glob_triangles.size());
-	// range
 	glob_tri_ranges[id] = glm::ivec2(l, r);
-	// cal aabb
-	auto& aabb = glob_bvh_aabbs[id] = AABB();
-	for (int i = l; i <= r; i++)aabb.AddTriangle(glob_triangles[tri_ids[i]]);
-	if (r - l + 1 <= 2 || depth >= 31) {
+
+	// Compute node AABB and centroid bounds in a single pass
+	AABB node_aabb;
+	glm::vec3 c_mn(FLT_MAX), c_mx(-FLT_MAX);
+	for (int i = l; i <= r; i++) {
+		const int tid = tri_ids[i];
+		node_aabb.AddAABB(tri_aabbs[tid]);
+		const glm::vec3& c = tri_centroids[tid];
+		c_mn = glm::min(c_mn, c);
+		c_mx = glm::max(c_mx, c);
+	}
+	glob_bvh_aabbs[id] = node_aabb;
+
+	const int count = r - l + 1;
+	if (count <= 2 || depth >= 31) {
 		return;
 	}
-	// split
-	const int mid = CalMid(id, tri_ids);
-	assert(l <= mid && mid < r);
-	// dfs
-	new_node_lock.lock();
-	const int lch_id = (int)glob_bvh_nodes.size();
-	assert(lch_id % 2 == 0);
-	BVHNode* lch = new BVHNode(this, lch_id), * rch = new BVHNode(this, lch_id ^ 1);
-	new_node_lock.unlock();
-	if (r - l + 1 > 10000) {
-		std::thread l_thread = std::thread([lch, l, mid, depth, &tri_ids]() {
-			lch->Build(l, mid, depth + 1, tri_ids);
-		});
-		std::thread r_thread = std::thread([rch, mid, r, depth, &tri_ids]() {
-			rch->Build(mid + 1, r, depth + 1, tri_ids);
-		});
-		l_thread.join();
-		r_thread.join();
-	} else {
-		lch->Build(l, mid, depth + 1, tri_ids);
-		rch->Build(mid + 1, r, depth + 1, tri_ids);
-	}
-	SetL(lch);
-	SetR(rch);
-}
-int BVHNode::CalMid(const int id, std::vector<int>& tri_ids) {
-	auto dot_max = [](const glm::mat3& t, const glm::vec3& c)->float {
-		return std::min(std::min(glm::dot(t[0], c), glm::dot(t[1], c)), glm::dot(t[2], c));
-	};
-	auto surface_area = [](const AABB& aabb)->float {
-		const glm::vec3 d = aabb.GetMx() - aabb.GetMn();
-		return 2 * (d.x * d.y + d.x * d.z + d.y * d.z);
-	};
-	int best_mid = -1;
-	float best_sah_cost = FLT_MAX;
+
+	// Binned SAH split (no heap allocations, O(N) per node)
+	constexpr int NUM_BINS = 12;
 	int best_axis = -1;
-	const int l = glob_tri_ranges[id].x, r = glob_tri_ranges[id].y;
+	int best_split_bin = -1;
+	float best_cost = FLT_MAX;
+	float best_scale = 0.0f;
+	float best_c_min = 0.0f;
+
 	for (int axis = 0; axis < 3; axis++) {
-		// sort along longest axis
-		glm::vec3 c(0);// c[glob_bvh_aabbs[id].LongestAxis()] = 1;
-		c[axis] = 1;
-		//std::sort(tri_ids.begin() + l, tri_ids.begin() + r + 1, [&c, &dot_max](const int t1, const int t2)->bool {
-		std::nth_element(tri_ids.begin() + l, tri_ids.begin() + (l + r) / 2, tri_ids.begin() + r + 1, [&c, &dot_max](const int t1, const int t2)->bool {
-			return dot_max(glob_triangles[t1].GetVertices(), c) < dot_max(glob_triangles[t2].GetVertices(), c);
-		});
-		// left aabbs
-		std::vector<AABB>left_aabbs(long long(r) - l);
-		AABB left_aabb;
-		for (long long i = l; i < r; i++) {
-			left_aabb.AddTriangle(glob_triangles[tri_ids[i]]);
-			left_aabbs[i - l] = left_aabb;
+		const float extent = c_mx[axis] - c_mn[axis];
+		if (extent <= 1e-6f) continue;
+
+		const float scale = float(NUM_BINS) / extent;
+		const float c_min = c_mn[axis];
+
+		Bin bins[NUM_BINS];
+		for (int i = l; i <= r; i++) {
+			const int tid = tri_ids[i];
+			int b = int((tri_centroids[tid][axis] - c_min) * scale);
+			if (b >= NUM_BINS) b = NUM_BINS - 1;
+			else if (b < 0) b = 0;
+			bins[b].Add(tri_aabbs[tid].GetMn(), tri_aabbs[tid].GetMx());
 		}
-		// rigt aabbs
-		AABB rigt_aabb;
-		for (long long i = r; i > l; i--) {
-			rigt_aabb.AddTriangle(glob_triangles[tri_ids[i]]);
-			const float sah_cost = (i - l) * surface_area(left_aabbs[i - l - 1]) + (r - i + 1) * surface_area(rigt_aabb);
-			if (sah_cost < best_sah_cost) {
-				best_sah_cost = sah_cost;
-				best_mid = (int)(i - 1);
-				best_axis = axis;
+
+		float left_area[NUM_BINS - 1];
+		int left_count[NUM_BINS - 1];
+		glm::vec3 l_mn(FLT_MAX), l_mx(-FLT_MAX);
+		int l_cnt = 0;
+		for (int b = 0; b < NUM_BINS - 1; b++) {
+			if (bins[b].count > 0) {
+				l_mn = glm::min(l_mn, bins[b].mn);
+				l_mx = glm::max(l_mx, bins[b].mx);
+				l_cnt += bins[b].count;
+			}
+			left_count[b] = l_cnt;
+			left_area[b] = l_cnt > 0 ? SurfaceArea(l_mn, l_mx) : 0.0f;
+		}
+
+		glm::vec3 r_mn(FLT_MAX), r_mx(-FLT_MAX);
+		int r_cnt = 0;
+		for (int b = NUM_BINS - 1; b > 0; b--) {
+			if (bins[b].count > 0) {
+				r_mn = glm::min(r_mn, bins[b].mn);
+				r_mx = glm::max(r_mx, bins[b].mx);
+				r_cnt += bins[b].count;
+			}
+			const int split = b - 1;
+			if (left_count[split] > 0 && r_cnt > 0) {
+				const float cost = float(left_count[split]) * left_area[split] + float(r_cnt) * SurfaceArea(r_mn, r_mx);
+				if (cost < best_cost) {
+					best_cost = cost;
+					best_axis = axis;
+					best_split_bin = split;
+					best_scale = scale;
+					best_c_min = c_min;
+				}
 			}
 		}
 	}
-	assert(best_mid != -1);
-	glm::vec3 c(0);// c[glob_bvh_aabbs[id].LongestAxis()] = 1;
-	c[best_axis] = 1;
-	//std::sort(tri_ids.begin() + l, tri_ids.begin() + r + 1, [&c, &dot_max](const int t1, const int t2)->bool {
-		std::nth_element(tri_ids.begin() + l, tri_ids.begin() + (l + r) / 2, tri_ids.begin() + r + 1, [&c, &dot_max](const int t1, const int t2)->bool {
-		return dot_max(glob_triangles[t1].GetVertices(), c) < dot_max(glob_triangles[t2].GetVertices(), c);
-	});
-	return best_mid;
+
+	int mid = (l + r) / 2;
+	if (best_axis != -1) {
+		auto it = std::partition(tri_ids.begin() + l, tri_ids.begin() + r + 1,
+			[best_axis, best_split_bin, best_scale, best_c_min, &tri_centroids, NUM_BINS](const int tid) {
+				int b = int((tri_centroids[tid][best_axis] - best_c_min) * best_scale);
+				if (b >= NUM_BINS) b = NUM_BINS - 1;
+				else if (b < 0) b = 0;
+				return b <= best_split_bin;
+			});
+		mid = int(it - tri_ids.begin()) - 1;
+		if (mid < l || mid >= r) {
+			mid = (l + r) / 2;
+		}
+	}
+
+	// Lock-free allocation from pre-sized flat arrays (always even/odd sibling pair)
+	const int lch_id = node_count.fetch_add(2, std::memory_order_relaxed);
+	const int rch_id = lch_id ^ 1;
+	assert((lch_id & 1) == 0);
+	assert(rch_id < (int)glob_bvh_nodes.size());
+
+	glob_bvh_nodes[lch_id] = glm::ivec3(-1, -1, id);
+	glob_bvh_nodes[rch_id] = glm::ivec3(-1, -1, id);
+	glob_bvh_nodes[id].x = lch_id;
+	glob_bvh_nodes[id].y = rch_id;
+
+	if (count > 8192) {
+		std::thread l_thread([lch_id, l, mid, depth, &tri_ids, &tri_aabbs, &tri_centroids]() {
+			BuildRange(lch_id, l, mid, depth + 1, tri_ids, tri_aabbs, tri_centroids);
+		});
+		BuildRange(rch_id, mid + 1, r, depth + 1, tri_ids, tri_aabbs, tri_centroids);
+		l_thread.join();
+	} else {
+		BuildRange(lch_id, l, mid, depth + 1, tri_ids, tri_aabbs, tri_centroids);
+		BuildRange(rch_id, mid + 1, r, depth + 1, tri_ids, tri_aabbs, tri_centroids);
+	}
 }
 
-BVHNode* BVHNode::Build() {
-	BVHNode* o = new BVHNode(NULL, 1);
-	std::vector<int>tri_ids(glob_triangles.size());
-	for (int i = 0; i < (int)glob_triangles.size(); i++)tri_ids[i] = i;
-	o->Build(0, (int)glob_triangles.size() - 1, 0, tri_ids);
-	std::vector<Triangle>new_glob_triangles;
-	for (int i = 0; i < (int)glob_triangles.size(); i++)new_glob_triangles.push_back(glob_triangles[tri_ids[i]]);
-	glob_triangles.swap(new_glob_triangles);
-	return o;
+void BVHNode::Build() {
+	const int n = (int)glob_triangles.size();
+	if (n == 0) {
+		glob_bvh_nodes.assign(2, glm::ivec3(-1));
+		glob_bvh_aabbs.assign(2, AABB());
+		glob_tri_ranges.assign(2, glm::ivec2(0, -1));
+		return;
+	}
+
+	// A binary tree with n leaves has at most 2n - 1 nodes (+1 dummy slot at index 0 -> 2n)
+	const int max_nodes = std::max(2, 2 * n);
+	glob_bvh_nodes.assign(max_nodes, glm::ivec3(-1));
+	glob_bvh_aabbs.resize(max_nodes);
+	glob_tri_ranges.assign(max_nodes, glm::ivec2(-1));
+	node_count.store(2, std::memory_order_relaxed);
+
+	// Reuse scratch buffers across frames to avoid repeated heap allocations
+	static std::vector<int> tri_ids;
+	static std::vector<AABB> tri_aabbs;
+	static std::vector<glm::vec3> tri_centroids;
+	static std::vector<Triangle> sorted_triangles;
+
+	tri_ids.resize(n);
+	tri_aabbs.resize(n);
+	tri_centroids.resize(n);
+	for (int i = 0; i < n; i++) {
+		tri_ids[i] = i;
+		AABB box;
+		box.AddTriangle(glob_triangles[i]);
+		tri_aabbs[i] = box;
+		tri_centroids[i] = 0.5f * (box.GetMn() + box.GetMx());
+	}
+
+	BuildRange(1, 0, n - 1, 0, tri_ids, tri_aabbs, tri_centroids);
+
+	const int used_nodes = node_count.load(std::memory_order_relaxed);
+	glob_bvh_nodes.resize(used_nodes);
+	glob_bvh_aabbs.resize(used_nodes);
+	glob_tri_ranges.resize(used_nodes);
+
+	sorted_triangles.clear();
+	sorted_triangles.reserve(n);
+	for (int i = 0; i < n; i++) {
+		sorted_triangles.push_back(glob_triangles[tri_ids[i]]);
+	}
+	glob_triangles.swap(sorted_triangles);
 }

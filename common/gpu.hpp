@@ -25,7 +25,7 @@
 class GPU {
 
 private:
-	BVHNode* root = NULL;
+	size_t uploaded_texture_size = 0;
 	GLuint trianglesBuffer = 0;
 	GLuint materialsBuffer = 0;
 	GLuint texturesBuffer  = 0;
@@ -38,10 +38,11 @@ private:
 	void LoadShaders();
 	void RebuildBVH();
 	void SendStorageBuffers()const;
+	void SendTextureBuffer()const;
 	void SendUniforms()const;
 	std::vector<glm::vec4> Padded(const std::vector<glm::vec3>& s)const;
 	std::vector<glm::ivec4> Padded(const std::vector<glm::ivec3>& s)const;
-	std::vector<glm::mat2x4> Padded(const std::vector<glm::mat2x3>& s)const;
+	std::vector<glm::mat2x4> Padded(const std::vector<AABB>& s)const;
 	std::vector<glm::mat3x4> Padded(const std::vector<glm::mat3>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Triangle>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Material>& s)const;
