@@ -28,9 +28,9 @@ private:
 	void LinkProgram(const GLuint program_ID, const GLuint shader_ID);
 	GLuint LoadAndCompileShaders(const char* vertex_file_path, const char* fragment_file_path);
 public:
-	void Load(char v[], char f[], int l);
-	void Load(char c[]);
-	GLuint GetVariable(char name[])const;
+	void Load(const char* v, const char* f, int l);
+	void Load(const char* c);
+	GLuint GetVariable(const char* name)const;
 	GLuint GetProgram();
 	void Use()const;
 	void Use(GLuint x, GLuint y, GLuint z)const;

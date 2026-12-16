@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include<chrono>
 #include<iostream>
+#if defined(_MSC_VER) && defined(_DEBUG)
 #include <float.h>
 unsigned int fp_control_state = _controlfp(_EM_INEXACT | _EM_UNDERFLOW, _MCW_EM);
+#endif
 
 void ReceiveKeys(Game &game);
 

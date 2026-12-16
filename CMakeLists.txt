@@ -1,5 +1,5 @@
 # CMake entry point
-cmake_minimum_required (VERSION 3.0)
+cmake_minimum_required (VERSION 3.10)
 project (Compute_Shader_Ray_Tracing)
 
 find_package(OpenGL REQUIRED)
@@ -20,11 +20,9 @@ endif()
 # Compile external dependencies 
 add_subdirectory (external)
 
-# On Visual 2005 and above, this module can set the debug working directory
-cmake_policy(SET CMP0026 OLD)
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/external/rpavlik-cmake-modules")
-include(CreateLaunchers)
-include(MSVCMultipleProcessCompile) # /MP
+if(MSVC)
+	add_compile_options(/MP)
+endif()
 
 if(INCLUDE_DISTRIB)
 	add_subdirectory(distrib)
@@ -122,7 +120,7 @@ target_link_libraries(playground
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT "playground")
 # Xcode and Visual working directories
 set_target_properties(playground PROPERTIES XCODE_ATTRIBUTE_CONFIGURATION_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/playground/")
-create_target_launcher(playground WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/playground/")
+set_target_properties(playground PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/playground/")
 
 
 SOURCE_GROUP(common REGULAR_EXPRESSION ".*/common/.*" )
@@ -132,13 +130,13 @@ SOURCE_GROUP(common\\pod REGULAR_EXPRESSION ".*/common/pod/.*")
 SOURCE_GROUP(shaders REGULAR_EXPRESSION ".*/.*shader$" )
 
 
-if (NOT ${CMAKE_GENERATOR} MATCHES "Xcode" )
+if (NOT "${CMAKE_GENERATOR}" MATCHES "Xcode" )
 add_custom_command(
    TARGET playground POST_BUILD
-   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_CFG_INTDIR}/playground${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_CURRENT_SOURCE_DIR}/playground/"
+   COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:playground>" "${CMAKE_CURRENT_SOURCE_DIR}/playground/"
 )
 
-elseif (${CMAKE_GENERATOR} MATCHES "Xcode" )
+elseif ("${CMAKE_GENERATOR}" MATCHES "Xcode" )
 
-endif (NOT ${CMAKE_GENERATOR} MATCHES "Xcode" )
+endif (NOT "${CMAKE_GENERATOR}" MATCHES "Xcode" )
 

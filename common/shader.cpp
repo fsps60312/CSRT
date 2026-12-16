@@ -1,7 +1,7 @@
 #include <common/shader.hpp>
 
 #pragma region Shader
-GLuint Shader::GetVariable(char name[]) const{ return glGetUniformLocation(program, name); }
+GLuint Shader::GetVariable(const char* name) const{ return glGetUniformLocation(program, name); }
 GLuint Shader::GetProgram() { return program; }
 void Shader::Use()const { 
 	glUseProgram(program);
@@ -16,11 +16,11 @@ void Shader::Disable() {
 		glDisableVertexAttribArray(i);
 }
 void Shader::Delete() { glDeleteProgram(program); }
-void Shader::Load(char v[], char f[], int l) {
+void Shader::Load(const char* v, const char* f, int l) {
 	program = LoadAndCompileShaders(v, f);
 	layout_num = l;
 }
-void Shader::Load(char c[]) {
+void Shader::Load(const char* c) {
 	program = LoadAndCompileShader(c, GL_COMPUTE_SHADER);
 	layout_num = 0;
 }

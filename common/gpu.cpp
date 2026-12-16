@@ -203,7 +203,7 @@ std::vector<glm::ivec4> GPU::Padded(const std::vector<glm::ivec3>&s)const {
 }
 std::vector<glm::mat2x4> GPU::Padded(const std::vector<glm::mat2x3>&s)const {
 	std::vector<glm::mat2x4>ret;
-	for (const auto& v : s)ret.push_back(glm::mat2x3(glm::vec4(v[0], 0.0f), glm::vec4(v[1], 0.0f)));
+	for (const auto& v : s)ret.push_back(glm::mat2x4(glm::vec4(v[0], 0.0f), glm::vec4(v[1], 0.0f)));
 	return ret;
 }
 std::vector<glm::mat3x4> GPU::Padded(const std::vector<glm::mat3>&s)const {

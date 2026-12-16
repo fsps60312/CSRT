@@ -5,10 +5,10 @@ namespace block {
 		return Blocks::instance->IsCollidable(glm::dvec2(position.x, position.y));
 	}
 	Block* GetBlock(const glm::dvec3& position) {
-		return Blocks::instance->GetBlock(position);
+		return Blocks::instance->GetBlock(glm::dvec2(position.x, position.y));
 	}
 	glm::ivec2 GetPositionId(const glm::dvec3& position) {
-		return Blocks::instance->GetPositionId(position);
+		return Blocks::instance->GetPositionId(glm::dvec2(position.x, position.y));
 	}
 	bool Destroy(const Block* block) { return Blocks::instance->Destroy(block); }
 	bool Blocks::Destroy(const int x, const int y) {
