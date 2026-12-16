@@ -28,6 +28,7 @@ namespace pod {
 				glm::dmat4 pre_matrix_y = matrix::IdentityD(), pre_matrix_z = matrix::IdentityD();
 				const glm::dvec3 relative_position;
 				double on_ground_countdown = 0;
+				double back_to_track_dv = 0;
 				std::vector<Triangle>GetTriangles(const double radius)const;
 				void RotateYAlongWithPod();
 				void ApplyReactForceWithPod();
@@ -46,6 +47,7 @@ namespace pod {
 				glm::dvec3 GetPosition()const;
 				glm::dvec3 GetDefaultPosition()const;
 				glm::dvec3 GetReactForce()const;
+				double GetBackToTrackDv() const;
 				void ApplyTranslate(const glm::dvec3& offset);
 				void PrepareForRound()override;
 				void Update(const double secs)override;
@@ -68,7 +70,6 @@ namespace pod {
 			bool IsOnGround()const;
 			bool IsAnyGearOnGround()const;
 			double GetTrackSpeed()const;
-			void AddTrackSpeed(const double dv);
 			void Advance(const double secs)override;
 			block::Block* CollideFront()const;
 			void ApplyTranslate(const glm::dvec3& offset);

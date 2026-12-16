@@ -26,16 +26,13 @@ namespace pod {
 	void PodTracks::Track::UpdateTrackSpeed(const double secs) {
 		const double deacceleration =
 			(environment::IsKeyDown(GLFW_KEY_A) && environment::IsKeyDown(GLFW_KEY_D)) ||
-			(environment::IsKeyDown(GLFW_KEY_S) && !environment::IsKeyDown(GLFW_KEY_W)) ? 100 : 20;
+			(environment::IsKeyDown(GLFW_KEY_S) && !environment::IsKeyDown(GLFW_KEY_W)) ? 50 : 10;
 		double track_cycle_acceleration = track_cycle_speed > 0 ? -deacceleration : deacceleration;
 		if (IsAnyGearOnGround()) {
-			if (environment::IsKeyDown(GLFW_KEY_A) && !environment::IsKeyDown(GLFW_KEY_D))track_cycle_acceleration += 70;
-			if (environment::IsKeyDown(GLFW_KEY_D) && !environment::IsKeyDown(GLFW_KEY_A))track_cycle_acceleration += 70;
+			if (environment::IsKeyDown(GLFW_KEY_A) && !environment::IsKeyDown(GLFW_KEY_D))track_cycle_acceleration += 25;
+			if (environment::IsKeyDown(GLFW_KEY_D) && !environment::IsKeyDown(GLFW_KEY_A))track_cycle_acceleration += 25;
 		}
 		track_cycle_speed += track_cycle_acceleration * secs;
-	}
-	void PodTracks::Track::AddTrackSpeed(const double dv) {
-		track_cycle_speed += dv;
 	}
 	double PodTracks::Track::GetTrackSpeed()const {
 		return track_cycle_speed;
@@ -51,6 +48,12 @@ namespace pod {
 	void PodTracks::Track::Advance(const double secs) {
 		UpdateTrackSpeed(secs);
 		for (auto& ch : children)ch->Advance(secs); // render first so teeth will be at correct position
+		double combined_gear_mass = 0, combined_weighted_gear_back_to_track_dv = 0;
+		for (auto& gear : gears) {
+			combined_gear_mass += gear->mass;
+			combined_weighted_gear_back_to_track_dv += gear->mass * gear->GetBackToTrackDv();
+		}
+		track_cycle_speed += combined_weighted_gear_back_to_track_dv / combined_gear_mass;
 		const double chainLength = GetChainLength(gears);
 		track_cycle_position -= secs * track_cycle_speed / chainLength;
 		track_cycle_position = std::fmod(std::fmod(track_cycle_position, 1) + 1, 1);

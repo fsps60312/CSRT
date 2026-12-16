@@ -15,6 +15,7 @@ namespace pod {
 	}
 	void PodTracks::Track::Gear::PrepareForRound() {
 		rb.Reset();
+		back_to_track_dv = 0;
 	}
 	void PodTracks::Track::Gear::ApplyReactForceWithPod() {
 		const glm::dvec3& f = GetReactForce();
@@ -90,12 +91,14 @@ namespace pod {
 						glm::dvec3 friction_dv = -glm::normalize(hori_speed_vec) * dv * friction_coe;
 						if (glm::length(friction_dv) > glm::length(hori_speed_vec))friction_dv = -hori_speed_vec;
 						rb.velocity += friction_dv;
-						const double back_to_track_dv = glm::dot(matrix::Multiply(matrix::Inverse(pod->GetMatrixY()), friction_dv), touch_point_desired_rotate_dir);
-						track->AddTrackSpeed(back_to_track_dv);
+						back_to_track_dv += glm::dot(matrix::Multiply(matrix::Inverse(pod->GetMatrixY()), friction_dv), touch_point_desired_rotate_dir);
 					}
 				}
 			}
 		}
+	}
+	double PodTracks::Track::Gear::GetBackToTrackDv() const {
+		return back_to_track_dv;
 	}
 	void PodTracks::Track::Gear::AdvanceRigidBody(const double secs) {
 		rb.Advance(secs);
