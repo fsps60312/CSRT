@@ -34,6 +34,22 @@ namespace block {
 		block_positions[blk] = std::make_pair(xi, yi);
 		return blk;
 	}
+	Block* Blocks::LookUpOrNewBlock(const int xi, const int yi) {
+		const auto it = block_lookup.find(std::make_pair(xi, yi));
+		if (it != block_lookup.end()) {
+			Block* b = it->second;
+			block_lookup.erase(it);
+			if (b != NULL) children.insert(b);
+			return b;
+		}
+		return NewBlock(xi, yi);
+	}
+	void Blocks::StageBlock(const int xi, const int yi, Block* b) {
+		const auto it = block_lookup.find(std::make_pair(xi, yi));
+		assert(it == block_lookup.end());
+		block_lookup[std::make_pair(xi, yi)] = b;
+		if (b != NULL) children.erase(b);
+	}
 	void Blocks::RecycleBlock(Block* b) {
 		if (b == NULL)return;
 		{
@@ -77,23 +93,23 @@ namespace block {
 		return y <= -5 || y >= 15 || x <= -15 || x >= 15 || (x >= -1 && x <= 1 && y == 2);
 	}
 	void Blocks::RemoveXMin() {
-		for (const std::pair<int, Block*>& b : blocks.front().second)RecycleBlock(b.second);
+		for (const std::pair<int, Block*>& b : blocks.front().second)StageBlock(blocks.front().first, b.first, b.second);
 		blocks.pop_front();
 	}
 	void Blocks::RemoveXMax() {
-		for (const std::pair<int, Block*>& b : blocks.back().second)RecycleBlock(b.second);
+		for (const std::pair<int, Block*>& b : blocks.back().second)StageBlock(blocks.back().first, b.first, b.second);
 		blocks.pop_back();
 	}
 	void Blocks::RemoveYMin() {
 		for (std::pair<int, std::deque<std::pair<int, Block*>>>& bs : blocks) {
-			RecycleBlock(bs.second.front().second);
+			StageBlock(bs.first, bs.second.front().first, bs.second.front().second);
 			bs.second.pop_front();
 		}
 		if (blocks.front().second.empty())blocks.clear();
 	}
 	void Blocks::RemoveYMax() {
 		for (std::pair<int, std::deque<std::pair<int, Block*>>>& bs : blocks) {
-			RecycleBlock(bs.second.back().second);
+			StageBlock(bs.first, bs.second.back().first, bs.second.back().second);
 			bs.second.pop_back();
 		}
 		if (blocks.front().second.empty())blocks.clear();
@@ -101,25 +117,25 @@ namespace block {
 	void Blocks::AppendYMin() {
 		for (auto& bs : blocks) {
 			const int yi = bs.second.front().first - 1;
-			bs.second.push_front(std::make_pair(yi, NewBlock(bs.first, yi)));
+			bs.second.push_front(std::make_pair(yi, LookUpOrNewBlock(bs.first, yi)));
 		}
 	}
 	void Blocks::AppendYMax() {
 		for (auto& bs : blocks) {
 			const int yi = bs.second.back().first + 1;
-			bs.second.push_back(std::make_pair(yi, NewBlock(bs.first, yi)));
+			bs.second.push_back(std::make_pair(yi, LookUpOrNewBlock(bs.first, yi)));
 		}
 	}
 	void Blocks::AppendXMin() {
 		const int xi = blocks.front().first - 1;
 		std::deque<std::pair<int, Block*>>new_list;
-		for (auto& b : blocks.front().second)new_list.push_back(std::make_pair(b.first, NewBlock(xi, b.first)));
+		for (auto& b : blocks.front().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlock(xi, b.first)));
 		blocks.push_front(make_pair(xi, new_list));
 	}
 	void Blocks::AppendXMax() {
 		const int xi = blocks.back().first + 1;
 		std::deque<std::pair<int, Block*>>new_list;
-		for (auto& b : blocks.back().second)new_list.push_back(std::make_pair(b.first, NewBlock(xi, b.first)));
+		for (auto& b : blocks.back().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlock(xi, b.first)));
 		blocks.push_back(make_pair(xi, new_list));
 	}
 	void Blocks::RegionOnXYPlane(double& x_min, double& x_max, double& y_min, double& y_max) {
@@ -153,7 +169,7 @@ namespace block {
 		while (!blocks.empty() && blocks.back().first > x_mx)RemoveXMax();
 		while (!blocks.empty() && blocks.front().second.front().first < y_mn)RemoveYMin();
 		while (!blocks.empty() && blocks.front().second.back().first > y_mx)RemoveYMax();
-		if (blocks.empty())blocks.push_back(std::make_pair(x_mn, std::deque<std::pair<int, Block*>>{std::make_pair(y_mn, NewBlock(x_mn, y_mn))}));
+		if (blocks.empty())blocks.push_back(std::make_pair(x_mn, std::deque<std::pair<int, Block*>>{std::make_pair(y_mn, LookUpOrNewBlock(x_mn, y_mn))}));
 		while (!blocks.empty() && blocks.front().second.front().first > y_mn)AppendYMin();
 		while (!blocks.empty() && blocks.front().second.back().first < y_mx)AppendYMax();
 		while (!blocks.empty() && blocks.front().first > x_mn)AppendXMin();

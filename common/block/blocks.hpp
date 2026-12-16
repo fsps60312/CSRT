@@ -15,12 +15,15 @@ namespace block {
 		const glm::dvec3 anchor;
 		std::deque<std::pair<int, std::deque<std::pair<int, Block*>>>>blocks;
 		std::map<const Block*, std::pair<int, int>>block_positions;
+		std::map<std::pair<int, int>, Block*> block_lookup;
 		void RecycleBlock(Block* b);
 		void RemoveXMin();
 		void RemoveXMax();
 		void RemoveYMin();
 		void RemoveYMax();
 		Block* NewBlock(const int xi, const int yi);
+		Block* LookUpOrNewBlock(const int xi, const int yi);
+		void StageBlock(const int xi, const int yi, Block* b);
 		void AppendXMin();
 		void AppendXMax();
 		void AppendYMin();
