@@ -1,4 +1,6 @@
 build
+out/
+.vs/
 playground/Picture
 playground/Picture.zip
 external/glew
