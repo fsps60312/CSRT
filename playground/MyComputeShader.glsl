@@ -1,49 +1,69 @@
 #version 430
+// NOTE: Shader::InjectComputeShaderCode() (common/shader.cpp) automatically inserts
+// `layout(local_size_x = WORK_GROUP_SIZE_X, local_size_y = WORK_GROUP_SIZE_Y) in;`
+// immediately after line 1 (`#version 430`), so line 1 must remain `#version 430`.
 
+// Output render target: one invocation of main() writes one pixel to this RGBA16F image,
+// which is later drawn onto a fullscreen quad by MyTextureFragmentShader.glsl.
 layout(rgba16f, binding = 0) uniform image2D img_output;
 
+// ============================================================================
+// Scene Data Structures (packed in std430 layout by GPU::Padded in common/gpu.cpp)
+// ============================================================================
+
 struct Triangle{
-	mat3 verticez;
-	mat3x2 uv;
-	int material_id;
+	mat3 verticez;      // World-space vertex positions: [0]=v0, [1]=v1, [2]=v2
+	mat3x2 uv;          // Per-vertex texture coordinates: [0]=uv0, [1]=uv1, [2]=uv2
+	int material_id;    // Index into buf_material[]
 };
 struct Material{
-	vec3 ambient;
-	vec3 diffuse;
-	vec3 specular;
-	float specular_exp;
-	ivec3 diffuse_texture;
-	float alpha;
+	vec3 ambient;          // Ambient RGB color (used when untextured)
+	vec3 diffuse;          // Diffuse RGB color (used when untextured)
+	vec3 specular;         // Specular highlight RGB color
+	float specular_exp;    // Blinn-Phong shininess exponent
+	ivec3 diffuse_texture; // (width, height, start_offset in buf_texture[]); z == -1 means untextured
+	float alpha;           // Opacity in [0, 1]: 1 = opaque, < 1 = translucent
 };
 
-layout(std430,  binding = 0) buffer trianglez    { Triangle buf_triangle[]; };
-layout(std430,  binding = 1) buffer materials    { Material buf_material[]; };
-layout(std430,  binding = 2) buffer textures     { vec4     buf_texture[];  };
-layout(std430,  binding = 3) buffer lights       { int light_count; vec4 buf_light[]; };
-layout(std430,  binding = 4) buffer bvh_nodes    { ivec3 buf_bvh_node[];    };
-layout(std430,  binding = 5) buffer bvh_aabbs    { mat2x3 buf_bvh_aabb[];   };
-layout(std430,  binding = 6) buffer bvh_ranges   { ivec2 buf_bvh_range[];   };
+// Shader Storage Buffer Objects (SSBOs) uploaded from the CPU each frame (except textures,
+// which are only re-uploaded when new textures are lazily loaded):
+layout(std430,  binding = 0) buffer trianglez    { Triangle buf_triangle[]; };             // Triangles sorted in BVH leaf order
+layout(std430,  binding = 1) buffer materials    { Material buf_material[]; };             // Material table
+layout(std430,  binding = 2) buffer textures     { vec4     buf_texture[];  };             // Flattened RGBA pixels of all loaded textures
+layout(std430,  binding = 3) buffer lights       { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
+layout(std430,  binding = 4) buffer bvh_nodes    { ivec3 buf_bvh_node[];    };             // BVH tree links: x = left child (-1 if leaf), y = right child, z = parent
+layout(std430,  binding = 5) buffer bvh_aabbs    { mat2x3 buf_bvh_aabb[];   };             // Node bounding boxes: [0] = min corner, [1] = max corner
+layout(std430,  binding = 6) buffer bvh_ranges   { ivec2 buf_bvh_range[];   };             // Inclusive triangle index range [x, y] in buf_triangle[]
 
 const float PI    = acos(-1);
+// Largest representable 32-bit float; used as "no intersection / infinity".
 // https://stackoverflow.com/questions/16069959/glsl-how-to-ensure-largest-possible-float-value-without-overflow
 const float FLT_MAX=3.402823466e+38f;
 
+// ============================================================================
+// Per-Frame Uniforms (sent by GPU::SendUniforms in common/gpu.cpp)
+// ============================================================================
+
 uniform int tri_num;
 
-uniform vec3  eye;   // vec3( -0.75f,  1.40f,  2.25f );
-uniform vec3  view;  // horizontalAngle = 2.5f, verticalAngle = -0.5f;
-uniform vec3  up;
-uniform float fov;   // 90.0f;
-uniform uint initial_random_seed;
+uniform vec3  eye;                 // Camera world position
+uniform vec3  view;                // Normalized camera forward direction
+uniform vec3  up;                  // Camera up vector
+uniform float fov;                 // Horizontal field of view (radians)
+uniform uint initial_random_seed;  // Per-frame random seed (for stochastic effects / path tracing)
 
+// Ray state carried through traversal and shading.
 struct Ray {
-	int   pre_obj, obj;
-	float t, i;
-	vec3  pos, dir, n;
-	vec2  uv;
+	int   pre_obj, obj;  // pre_obj: triangle hit in previous step (ignored to avoid self-hit); obj: current closest hit (-1 = miss)
+	float t, i;          // t: closest hit distance along dir; i: remaining ray intensity/transmittance for alpha blending
+	vec3  pos, dir, n;   // pos: ray origin (updated to hit point after Intersect); dir: unit direction; n: surface normal at hit
+	vec2  uv;            // Barycentric coordinates (s1, s2) of the hit on the triangle (weight of v0 is 1 - s1 - s2)
 };
 
-// Returns a random number based on a vec3.
+// ============================================================================
+// Pseudo-Random Number Generator (currently ready for stochastic/Monte Carlo sampling)
+// ============================================================================
+
 uint random_seed;
 uint random() {
 	random_seed*=0xdefaced;
@@ -51,7 +71,8 @@ uint random() {
 	random_seed+=random_seed>>20;
 	return random_seed;
 }
-//https://stackoverflow.com/questions/4200224/random-noise-functions-for-glsl
+// Converts 23 random bits into an IEEE-754 float in [1.0, 2.0), then subtracts 1.0 -> [0.0, 1.0).
+// https://stackoverflow.com/questions/4200224/random-noise-functions-for-glsl
 float random_float(){
 	const uint ieee_mantissa=0x007FFFFFu;
 	const uint ieee_one    =0x3F800000u;
@@ -62,32 +83,46 @@ float random_float(){
 	return f-1.0f;
 }
 
+// ============================================================================
+// Ray-Triangle & Ray-AABB Intersection Primitives
+// ============================================================================
+
 mat3 GetTriangle(in int obj_id){
 	mat3 tri=buf_triangle[obj_id].verticez;
 	return tri;
 }
 
+// Moller-Trumbore ray-triangle intersection with backface culling.
+// Solves: r.pos + t * r.dir = v0 + s1 * (v1 - v0) + s2 * (v2 - v0)
+// Updates r.obj, r.t, and r.uv if a closer valid hit (0 < t < r.t) is found.
 void TriangleIntersect(inout Ray r, in int obj_id) {
+	// Skip the triangle we just passed through (prevents self-intersection on translucent surfaces)
 	if (obj_id == r.pre_obj) return;
 	const mat3 tri = GetTriangle(obj_id);
 
+	// Edge vectors from v0
 	const vec3 t1 = tri[1] - tri[0];
 	const vec3 t2 = tri[2] - tri[0];
+
+	// det = dot(t1, cross(r.dir, t2)) == dot(cross(t1, t2), -r.dir)
+	// Positive det means the ray hits the front face; <= 0 means backface or parallel ray.
 	const vec3 pvec = cross(r.dir, t2);
 	const float det = dot(t1, pvec);
-
-	// Backface culling (det < 0) and parallel ray rejection (det == 0)
 	if (det <= 1e-8f) return;
 
 	const float inv_det = 1.0f / det;
 	const vec3 o = r.pos - tri[0];
+
+	// First barycentric coordinate s1 (weight of vertex v1); must lie in [0, 1]
 	const float s1 = dot(o, pvec) * inv_det;
 	if (s1 < 0.0f || s1 > 1.0f) return;
 
+	// Second barycentric coordinate s2 (weight of vertex v2); requires s2 >= 0 and s1 + s2 <= 1
 	const vec3 qvec = cross(o, t1);
 	const float s2 = dot(r.dir, qvec) * inv_det;
 	if (s2 < 0.0f || s1 + s2 > 1.0f) return;
 
+	// Distance t along the ray; keep hit only if in front of origin and closer than current r.t
 	const float t = dot(t2, qvec) * inv_det;
 	if (t > 0.0f && t < r.t) {
 		r.obj = obj_id;
@@ -96,6 +131,7 @@ void TriangleIntersect(inout Ray r, in int obj_id) {
 	}
 }
 
+// Precomputes 1.0 / dir while clamping near-zero components to avoid 0 * Inf = NaN in AABBIntersect.
 vec3 SafeInvDir(in vec3 dir) {
 	return vec3(
 		abs(dir.x) < 1e-12f ? (dir.x >= 0.0f ? 1e12f : -1e12f) : 1.0f / dir.x,
@@ -104,27 +140,47 @@ vec3 SafeInvDir(in vec3 dir) {
 	);
 }
 
+// Slab-method ray-AABB intersection over the interval [0, max_t].
+// Returns the entry distance (>= 0) if the ray hits the box, or FLT_MAX on miss.
 float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in int aabb_id) {
 	const mat2x3 aabb = buf_bvh_aabb[aabb_id];
+	// Distance to the near/far planes along each axis (x, y, z)
 	const vec3 v1 = (aabb[0] - ray_pos) * inv_dir;
 	const vec3 v2 = (aabb[1] - ray_pos) * inv_dir;
-	const vec3 mn = min(v1, v2);
-	const vec3 mx = max(v1, v2);
+	const vec3 mn = min(v1, v2); // Entry t for each axis slab
+	const vec3 mx = max(v1, v2); // Exit  t for each axis slab
+	// Clamping mn_v >= 0 rejects boxes completely behind the ray;
+	// clamping mx_v <= max_t rejects boxes farther than the current closest hit.
 	const float mn_v = max(max(mn.x, mn.y), max(mn.z, 0.0f));
 	const float mx_v = min(min(mx.x, mx.y), min(mx.z, max_t));
 	return mn_v <= mx_v ? mn_v : FLT_MAX;
 }
 
+// ============================================================================
+// Stackless Bitmask BVH Traversal
+// ============================================================================
+// Tree layout invariants guaranteed by BVHNode::Build() (common/bvh_node.cpp):
+//   - Index 0 is unused; index 1 is the root node.
+//   - Every internal node's children are an even/odd sibling pair (2k, 2k+1),
+//     so switching from a child to its sibling is simply `id ^= 1`.
+//   - Maximum depth is capped at 31 so a 32-bit `uint goto_sibling` bitmask can
+//     act as a stack: bit 0 = 1 means "we still need to visit the sibling of the
+//     current node". Shifting left (`<<= 1`) pushes a level; shifting right (`>>= 1`)
+//     pops up to the parent (`buf_bvh_node[id].z`).
+
+// Closest-hit BVH traversal: finds the nearest triangle along ray `r`.
 void BVHIntersect(inout Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
+	// Early-out for rays that miss the entire scene bounding box (e.g., sky pixels)
 	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return;
 	int id = 1;
 	uint goto_sibling = 0u;
 	while (true) {
-		// trace down
+		// Phase 1: Trace down toward the nearest child until hitting a leaf or missing both children
 		while (true) {
 			const ivec3 node = buf_bvh_node[id];
 			if (node.x == -1) {
+				// Leaf node: test all triangles in its contiguous range
 				const ivec2 range = buf_bvh_range[id];
 				for (int i = range.x; i <= range.y; i++) TriangleIntersect(r, i);
 				break;
@@ -132,24 +188,33 @@ void BVHIntersect(inout Ray r) {
 			const float tx = AABBIntersect(r.pos, inv_dir, r.t, node.x);
 			const float ty = AABBIntersect(r.pos, inv_dir, r.t, node.y);
 			if (min(tx, ty) == FLT_MAX) break;
+			// Visit the closer child first so r.t shrinks as early as possible
 			id = tx <= ty ? node.x : node.y;
 			goto_sibling <<= 1u;
+			// If both children were hit, mark bit 0 so we remember to visit the farther sibling later
 			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
 		}
-		// trace back (skip far siblings now culled by updated r.t)
+		// Phase 2: Trace back up the tree to the nearest ancestor with an unvisited sibling
 		while (true) {
+			// Walk up via parent pointers while bit 0 is 0 (sibling doesn't need visiting)
 			while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
 				goto_sibling >>= 1u;
 				id = buf_bvh_node[id].z;
 			}
+			// No pending siblings left -> traversal finished
 			if (goto_sibling == 0u) return;
+			// Switch to the pending sibling and clear its pending bit
 			id ^= 1;
 			goto_sibling ^= 1u;
+			// Re-test the sibling AABB against the updated (possibly smaller) r.t;
+			// if now culled, stay in the trace-back loop to skip its entire subtree.
 			if (AABBIntersect(r.pos, inv_dir, r.t, id) != FLT_MAX) break;
 		}
 	}
 }
 
+// Any-hit BVH traversal used for shadow rays: returns true as soon as ANY triangle
+// blocks the ray closer than r.t (the distance to the light).
 bool HitTest(in Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
 	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return false;
@@ -157,14 +222,14 @@ bool HitTest(in Ray r) {
 	uint goto_sibling = 0u;
 	const float initial_t = r.t;
 	while (true) {
-		// trace down
+		// Phase 1: Trace down
 		while (true) {
 			const ivec3 node = buf_bvh_node[id];
 			if (node.x == -1) {
 				const ivec2 range = buf_bvh_range[id];
 				for (int i = range.x; i <= range.y; i++) {
 					TriangleIntersect(r, i);
-					if (r.t != initial_t) return true;
+					if (r.t != initial_t) return true; // Occluder found -> early exit
 				}
 				break;
 			}
@@ -175,7 +240,7 @@ bool HitTest(in Ray r) {
 			goto_sibling <<= 1u;
 			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
 		}
-		// trace back
+		// Phase 2: Trace back (r.t never shrinks in HitTest, so no sibling re-test needed)
 		while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
 			goto_sibling >>= 1u;
 			id = buf_bvh_node[id].z;
@@ -186,9 +251,11 @@ bool HitTest(in Ray r) {
 	}
 }
 
+// Traces ray `r` against the scene; on hit, computes the flat geometric normal
+// and moves r.pos forward to the intersection point.
 void Intersect(inout Ray r){
 	r.t=FLT_MAX;
-	r.pre_obj=r.obj;
+	r.pre_obj=r.obj; // Remember previous triangle so continuation rays don't re-hit it
 	r.obj=-1;
 	BVHIntersect(r);
 	if(r.obj != -1)
@@ -203,25 +270,35 @@ void Intersect(inout Ray r){
 	}
 }
 
+// ============================================================================
+// Material, Texture Lookup, and Blinn-Phong Shading
+// ============================================================================
+
+// Nearest-neighbor lookup into the flattened buf_texture[] SSBO.
+// info = (width, height, base_index).
 vec3 GetTextureColor(in ivec3 info,in vec2 uv){
 	const int width=info.x,height=info.y,id=info.z;
 	const int x=clamp(int(round(uv.x*(width-1))),0,width-1),y=clamp(int(round(uv.y*(height-1))),0,height-1);
 	return buf_texture[id+y*width+x].rgb;
 }
 
+// Fetches surface shading colors for a triangle hit (using barycentric coords `uv`).
 void GetColors(in Triangle tri,in vec2 uv,out vec3 ambient_color,out vec3 diffuse_color,out vec3 specular_color,out float ks_exp){
 	const Material mtl=buf_material[tri.material_id];
 	specular_color = mtl.specular;
 	ks_exp         = mtl.specular_exp;
 	if(mtl.diffuse_texture.z==-1){
+		// Solid-color material
 		ambient_color  = mtl.ambient;
 		diffuse_color  = mtl.diffuse;
 	}else{
+		// Interpolate per-vertex texture UVs using barycentric weights: (1 - s1 - s2)*uv0 + s1*uv1 + s2*uv2
 		diffuse_color=GetTextureColor(mtl.diffuse_texture,tri.uv[1]*uv.x+tri.uv[2]*uv.y+tri.uv[0]*(1.0f-uv.x-uv.y));
 		ambient_color=diffuse_color*0.5f;
 	}
 }
 
+// Computes Blinn-Phong direct lighting + hard ray-traced shadows from all point lights.
 vec3 PhongLighting(in Ray ray){
 	vec3 ambient_color,diffuse_color,specular_color;
 	float ks_exp;
@@ -232,69 +309,89 @@ vec3 PhongLighting(in Ray ray){
 		const vec3 light_pos=buf_light[i].xyz;
 		const float light_power=buf_light[i].w;
 
-		const vec3 light_dir = normalize(light_pos - ray.pos);
-		const float dist = distance(light_pos, ray.pos); // light_power = 100.0f;
-		/*struct Ray {
-			int   pre_obj, obj;
-			float t, i;
-			vec3  pos, dir, n;
-		};*/
-		Ray ray_light = Ray(-1, ray.obj, dist /*FLT_MAX*/, 0.0f, ray.pos + 1e-5f * light_dir, light_dir, vec3(0.0f),vec2(0.0f));
+		const vec3 to_light = light_pos - ray.pos;
+		// Skip lights behind the surface before computing sqrt/shadow rays;
+		// also prevents back-lit specular leaks when dot(n, h) > 0.
+		const float n_dot_to_light = dot(ray.n, to_light);
+		if (n_dot_to_light <= 0.0f) continue;
+
+		const float dist_sq = dot(to_light, to_light);
+		const float dist = sqrt(dist_sq);
+		const vec3 light_dir = to_light / dist;
+
+		// Cast shadow ray from hit point (nudged by 1e-5 along light_dir to avoid self-shadowing)
+		// up to distance `dist`.
+		Ray ray_light = Ray(-1, ray.obj, dist, 0.0f, ray.pos + 1e-5f * light_dir, light_dir, vec3(0.0f),vec2(0.0f));
 
 		if(!HitTest(ray_light)){
+			// Blinn-Phong half-vector between view direction (-ray.dir) and light direction
 			vec3  h   = normalize(-ray.dir + light_dir);
-			
-			float diffuse_factor  = clamp(dot(ray.n, light_dir), 0.0f, 1.0f);
+
+			float diffuse_factor  = min(n_dot_to_light / dist, 1.0f);
 			float specular_factor = pow(clamp(dot(ray.n, h), 0.0f, 1.0f), ks_exp);
 
-			ret += diffuse_color  * light_power * diffuse_factor  / (dist * dist);
-			ret += specular_color * light_power * specular_factor / (dist * dist);
+			// Inverse-square distance attenuation
+			const float attenuation = light_power / dist_sq;
+			ret += (diffuse_color * diffuse_factor + specular_color * specular_factor) * attenuation;
 		}
 	}
 	return ret;
 }
 
+// ============================================================================
+// Main Ray-Tracing Loop (Front-to-Back Alpha Compositing)
+// ============================================================================
+
+// Marches straight through translucent surfaces while remaining transmittance `r.i > 0.1`.
+// Opaque surfaces (alpha == 1.0) reduce r.i to 0.0 and stop immediately after 1 hit.
 vec3 RayTracing(in Ray r)
 {
 	vec3 rgb = vec3(0.0f);
 	
 	while(r.i > 0.1f)
 	{
-		// Intersect
 		Intersect(r);
 		
-		if(r.obj == -1)break;
+		if(r.obj == -1)break; // Ray escaped into background (black)
 		const float alpha = buf_material[buf_triangle[r.obj].material_id].alpha;
 		rgb += PhongLighting(r) * r.i * alpha;
 		r.i *= (1.0f - alpha);
+		// Nudge origin slightly past the surface before continuing to the next layer
 		r.pos += 1e-5f * r.dir;
 	}
 	
 	return rgb;
 }
 
+// ============================================================================
+// Compute Shader Entry Point (1 Invocation = 1 Pixel)
+// ============================================================================
+
 void main()
 {
+	// Seed per-pixel PRNG uniquely using frame seed and pixel coordinates
 	random_seed=initial_random_seed^(gl_GlobalInvocationID.x)^(1000000007*gl_GlobalInvocationID.y);
-	// Get Index in Global Work Group
+
 	ivec2 pixel_coords = ivec2(gl_GlobalInvocationID.xy);
-	
 	ivec2 dims   = imageSize(img_output);
+	// Guard against padded workgroups when screen dimensions aren't divisible by workgroup size
 	if (pixel_coords.x >= dims.x || pixel_coords.y >= dims.y) return;
+
+	// Build pinhole camera basis on an image plane sized in pixel units:
+	//   dx = camera right, dy = camera down, center = middle of the image plane
+	//   at distance (dims.x / 2) / tan(fov / 2) in front of `eye`.
 	vec3  dx     = normalize(cross(view, up));
-    vec3  dy     = normalize(cross(view, dx));
+	vec3  dy     = normalize(cross(view, dx));
 	vec3  center = eye + view * (dims.x / 2.0) / tan(fov / 2.0);
 	float x =   pixel_coords.x - dims.x/2.0;
-	float y = -(pixel_coords.y - dims.y/2.0);
+	float y = -(pixel_coords.y - dims.y/2.0); // Flip Y because image y=0 is at the bottom
 	
-	// Generate Ray
+	// Generate primary camera ray through this pixel
 	vec3 pos = eye;
 	vec3 dir = normalize(center + x * dx + y * dy - eye);
 	Ray  ray_start = Ray(-1, -1, FLT_MAX, 1, pos, dir, vec3(0.0f),vec2(0.0f));
 	
-	// Ray Tracing
+	// Trace ray and write final RGBA color to output image
 	vec4 pixel = vec4(RayTracing(ray_start), 1.0f);
-	
-	// Output Color
 	imageStore(img_output, pixel_coords, pixel);
 }
