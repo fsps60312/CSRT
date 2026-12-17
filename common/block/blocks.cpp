@@ -26,23 +26,34 @@ namespace block {
 		return Destroy(block_position.first, block_position.second);
 	}
 	Block* Blocks::NewBlock(const int xi, const int yi) {
-		if (!IsCollidable(xi, yi))return NULL;
+		if (!IsSupposedCollidable(xi, yi))return NULL;
 		const glm::dvec3& position = anchor + glm::dvec3(constants::block_width * xi, constants::block_height * yi, 0.0);
 		const glm::dvec3& size = glm::dvec3(constants::block_width - 0.2, constants::block_height - 0.2, constants::block_depth);
 		Block* blk = new Block(position, size, Block::Type::General);
-		children.insert(blk);
 		block_positions[blk] = std::make_pair(xi, yi);
 		return blk;
 	}
-	Block* Blocks::LookUpOrNewBlock(const int xi, const int yi) {
+	Block* Blocks::LookUpOrNewBlock(const int xi, const int yi, const bool keep_in_block_lookup) {
 		const auto it = block_lookup.find(std::make_pair(xi, yi));
 		if (it != block_lookup.end()) {
 			Block* b = it->second;
-			block_lookup.erase(it);
-			if (b != NULL) children.insert(b);
+			if (!keep_in_block_lookup) {
+				block_lookup.erase(it);
+			}
 			return b;
 		}
-		return NewBlock(xi, yi);
+		else {
+			Block* b = NewBlock(xi, yi);
+			if (keep_in_block_lookup) {
+				block_lookup[std::make_pair(xi, yi)] = b;
+			}
+			return b;
+		}
+	}
+	Block* Blocks::LookUpOrNewBlockAndAddToChildren(const int xi, const int yi) {
+		Block* b = LookUpOrNewBlock(xi, yi, false);
+		if (b != NULL)children.insert(b);
+		return b;
 	}
 	void Blocks::StageBlock(const int xi, const int yi, Block* b) {
 		const auto it = block_lookup.find(std::make_pair(xi, yi));
@@ -62,7 +73,7 @@ namespace block {
 		}
 		VisibleObject::Delete(b);
 	}
-	bool Blocks::IsCollidable(const glm::dvec2& position)const {
+	bool Blocks::IsCollidable(const glm::dvec2& position) {
 		const int x = (int)std::floor((position.x - anchor.x) / constants::block_width);
 		const int y = (int)std::floor((position.y - anchor.y) / constants::block_height);
 		Block* collided = GetBlock(x, y);
@@ -77,19 +88,19 @@ namespace block {
 			(int)std::floor((position.y - anchor.y) / constants::block_height)
 		);
 	}
-	Block* Blocks::GetBlock(const glm::dvec2& position)const {
+	Block* Blocks::GetBlock(const glm::dvec2& position) {
 		const glm::ivec2& pos_id = GetPositionId(position);
 		return GetBlock(pos_id.x, pos_id.y);
 	}
-	Block* Blocks::GetBlock(const int x, const int y)const {
+	Block* Blocks::GetBlock(const int x, const int y) {
 		const int x_offset = x - blocks.front().first;
-		if (x_offset < 0 || (int)blocks.size() <= x_offset)return NULL;
+		if (x_offset < 0 || (int)blocks.size() <= x_offset)return LookUpOrNewBlock(x, y, true);
 		const auto &blks = blocks[x_offset].second;
 		const int y_offset = y - blks.front().first;
-		if (y_offset < 0 || (int)blks.size() <= y_offset)return NULL;
+		if (y_offset < 0 || (int)blks.size() <= y_offset)return LookUpOrNewBlock(x, y, true);
 		return blks[y_offset].second;
 	}
-	bool Blocks::IsCollidable(const int x, const int y) const{
+	bool Blocks::IsSupposedCollidable(const int x, const int y) const{
 		return y <= -5 || y >= 15 || x <= -15 || x >= 15 || (x >= -1 && x <= 1 && y == 2);
 	}
 	void Blocks::RemoveXMin() {
@@ -117,25 +128,25 @@ namespace block {
 	void Blocks::AppendYMin() {
 		for (auto& bs : blocks) {
 			const int yi = bs.second.front().first - 1;
-			bs.second.push_front(std::make_pair(yi, LookUpOrNewBlock(bs.first, yi)));
+			bs.second.push_front(std::make_pair(yi, LookUpOrNewBlockAndAddToChildren(bs.first, yi)));
 		}
 	}
 	void Blocks::AppendYMax() {
 		for (auto& bs : blocks) {
 			const int yi = bs.second.back().first + 1;
-			bs.second.push_back(std::make_pair(yi, LookUpOrNewBlock(bs.first, yi)));
+			bs.second.push_back(std::make_pair(yi, LookUpOrNewBlockAndAddToChildren(bs.first, yi)));
 		}
 	}
 	void Blocks::AppendXMin() {
 		const int xi = blocks.front().first - 1;
 		std::deque<std::pair<int, Block*>>new_list;
-		for (auto& b : blocks.front().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlock(xi, b.first)));
+		for (auto& b : blocks.front().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlockAndAddToChildren(xi, b.first)));
 		blocks.push_front(make_pair(xi, new_list));
 	}
 	void Blocks::AppendXMax() {
 		const int xi = blocks.back().first + 1;
 		std::deque<std::pair<int, Block*>>new_list;
-		for (auto& b : blocks.back().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlock(xi, b.first)));
+		for (auto& b : blocks.back().second)new_list.push_back(std::make_pair(b.first, LookUpOrNewBlockAndAddToChildren(xi, b.first)));
 		blocks.push_back(make_pair(xi, new_list));
 	}
 	void Blocks::RegionOnXYPlane(double& x_min, double& x_max, double& y_min, double& y_max) {
@@ -169,7 +180,7 @@ namespace block {
 		while (!blocks.empty() && blocks.back().first > x_mx)RemoveXMax();
 		while (!blocks.empty() && blocks.front().second.front().first < y_mn)RemoveYMin();
 		while (!blocks.empty() && blocks.front().second.back().first > y_mx)RemoveYMax();
-		if (blocks.empty())blocks.push_back(std::make_pair(x_mn, std::deque<std::pair<int, Block*>>{std::make_pair(y_mn, LookUpOrNewBlock(x_mn, y_mn))}));
+		if (blocks.empty())blocks.push_back(std::make_pair(x_mn, std::deque<std::pair<int, Block*>>{std::make_pair(y_mn, LookUpOrNewBlockAndAddToChildren(x_mn, y_mn))}));
 		while (!blocks.empty() && blocks.front().second.front().first > y_mn)AppendYMin();
 		while (!blocks.empty() && blocks.front().second.back().first < y_mx)AppendYMax();
 		while (!blocks.empty() && blocks.front().first > x_mn)AppendXMin();

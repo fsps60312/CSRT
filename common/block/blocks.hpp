@@ -22,21 +22,22 @@ namespace block {
 		void RemoveYMin();
 		void RemoveYMax();
 		Block* NewBlock(const int xi, const int yi);
-		Block* LookUpOrNewBlock(const int xi, const int yi);
+		Block* LookUpOrNewBlock(const int xi, const int yi, const bool keep_in_block_lookup);
+		Block* LookUpOrNewBlockAndAddToChildren(const int xi, const int yi);
 		void StageBlock(const int xi, const int yi, Block* b);
 		void AppendXMin();
 		void AppendXMax();
 		void AppendYMin();
 		void AppendYMax();
 		bool Destroy(const int x, const int y);
+		bool IsSupposedCollidable(const int x, const int y)const;
 	public:
 		static Blocks* instance;
 		static void RegionOnXYPlane(double& x_min, double& x_max, double& y_min, double& y_max);
-		bool IsCollidable(const int x, const int y)const;
-		bool IsCollidable(const glm::dvec2& position)const;
+		bool IsCollidable(const glm::dvec2& position);
 		glm::ivec2 GetPositionId(const glm::dvec2& position)const;
-		Block* GetBlock(const glm::dvec2& position)const;
-		Block* GetBlock(const int x, const int y)const;
+		Block* GetBlock(const glm::dvec2& position);
+		Block* GetBlock(const int x, const int y);
 		bool Destroy(const Block* block);
 		Blocks(const glm::dvec3 &anchor);
 		void PrepareRender()override;
