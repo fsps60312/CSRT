@@ -1,16 +1,12 @@
 #pragma once
 #include<common/visible_object.hpp>
+#include<common/effects/gravels_parent.hpp>
 #include<common/rigid_body.hpp>
 #include<common/mylib.hpp>
 #include<common/block/blocks.hpp>
+
 namespace effects {
-	class Gravel:public VisibleObject {
-	public:
-		class GravelsParent :public VisibleObject {
-		public:
-			std::vector<VisibleObject*>to_erase;
-			void Advance(const double secs)override;
-		};
+	class Gravel :public VisibleObject {
 	public:
 		static GravelsParent* gravels_parent;
 		static void AddGravel(const glm::dvec3& initial_position, const glm::dvec3& initial_speed);

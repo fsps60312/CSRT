@@ -1,11 +1,6 @@
 #include<common/effects/gravel.hpp>
 namespace effects {
-	Gravel::GravelsParent* Gravel::gravels_parent = new Gravel::GravelsParent();
-	void Gravel::GravelsParent::Advance(const double secs) {
-		for (VisibleObject* ch : children)ch->Advance(secs);
-		for (VisibleObject* ch : to_erase)VisibleObject::Delete(ch), children.erase(ch);
-		to_erase.clear();
-	}
+	GravelsParent* Gravel::gravels_parent = new GravelsParent();
 	void Gravel::AddGravel(const glm::dvec3& initial_position, const glm::dvec3& initial_speed) {
 		gravels_parent->children.insert(new Gravel(initial_position, initial_speed));
 	}
@@ -15,7 +10,7 @@ namespace effects {
 		mtl.ambient = mtl.diffuse * 0.5f;
 		mtl.specular = glm::vec3(0);
 		mtl.alpha = 1;
-		return Triangle::Cube(glm::dvec3(1, 0.5, 0.7) *(0.1+0.2*mylib::Rand::NextDouble()), Material::GetMaterialId("gravel", mtl));
+		return Triangle::Cube(glm::dvec3(1, 0.5, 0.7) * (0.1 + 0.2 * mylib::Rand::NextDouble()), Material::GetMaterialId("gravel", mtl));
 	}
 	glm::dmat4 Gravel::GetTransform()const {
 		return

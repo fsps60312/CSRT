@@ -20,11 +20,11 @@ namespace pod {
 		const glm::dmat4& dir_transform = fold_state > 0 ? matrix::IdentityD() : matrix::RotateD(glm::dvec3(0, 0, 1), -90.0 / 180 * PI);
 		if ((1 - fabs(fold_state)) < ratio) {
 			double f = (1 - fabs(fold_state)) / ratio;
-			for (Blade* blade : blades) blade->SetFoldState(f);
+			for (drill::Blade* blade : blades) blade->SetFoldState(f);
 			SetTransform(dir_transform * basic_transform);
 		} else {
 			double f = ((1 - fabs(fold_state)) - ratio) / (1 - ratio);
-			for (Blade* blade : blades) blade->SetFoldState(1);
+			for (drill::Blade* blade : blades) blade->SetFoldState(1);
 			SetTransform(dir_transform * basic_transform * matrix::TranslateD(glm::dvec3(0, 0, -f * radius / std::cos(cone_angle))));
 		}
 	}
@@ -32,7 +32,7 @@ namespace pod {
 		pod(pod), radius(radius), cone_angle(50.0 / 180 * PI), basic_transform(basic_transform) {
 		for (int i = 0; i < blade_count; i++) {
 			double a = 2.0 * PI * i / blade_count;
-			Blade* blade = new Blade(radius, a, cone_angle, 40.0 / 180 * PI);
+			drill::Blade* blade = new drill::Blade(radius, a, cone_angle, 40.0 / 180 * PI);
 			blades.push_back(blade);
 			children.insert(blade);
 		}

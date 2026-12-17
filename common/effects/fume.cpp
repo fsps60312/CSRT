@@ -1,11 +1,6 @@
 #include<common/effects/fume.hpp>
 namespace effects {
-	Fume::FumesParent* Fume::fumes_parent = new Fume::FumesParent();
-	void Fume::FumesParent::Update(const double secs) {
-		for (VisibleObject* ch : children)ch->Update(secs);
-		for (VisibleObject* ch : to_erase)VisibleObject::Delete(ch), children.erase(ch);
-		to_erase.clear();
-	}
+	FumesParent* Fume::fumes_parent = new FumesParent();
 	void Fume::AddFume(const glm::dvec3& initial_position, const glm::dvec3& speed, const double initial_radius, const double final_radius, const double initial_alpha, const double period) {
 		fumes_parent->children.insert(new Fume(initial_position, speed, initial_radius, final_radius, initial_alpha, period));
 	}

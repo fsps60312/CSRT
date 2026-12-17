@@ -62,23 +62,34 @@ add_executable(playground
 	common/block/blocks.cpp
 	common/effects/fume.hpp
 	common/effects/fume.cpp
+	common/effects/fumes_parent.hpp
+	common/effects/fumes_parent.cpp
 	common/effects/gravel.hpp
 	common/effects/gravel.cpp
+	common/effects/gravels_parent.hpp
+	common/effects/gravels_parent.cpp
 	common/pod/pod.hpp
 	common/pod/pod.cpp
 	common/pod/pod_body.hpp
 	common/pod/pod_body.cpp
 	common/pod/pod_drill.hpp
 	common/pod/pod_drill.cpp
+	common/pod/pod_drill_blade.hpp
 	common/pod/pod_drill_blade.cpp
 	common/pod/pod_interface.hpp
 	common/pod/pod_propeller.hpp
 	common/pod/pod_propeller.cpp
+	common/pod/pod_propeller_blade.hpp
 	common/pod/pod_propeller_blade.cpp
+	common/pod/pod_propeller_bladeset.hpp
 	common/pod/pod_propeller_bladeset.cpp
 	common/pod/pod_tracks.hpp
 	common/pod/pod_tracks.cpp
+	common/pod/pod_tracks_track.hpp
+	common/pod/pod_tracks_track.cpp
+	common/pod/pod_tracks_gear.hpp
 	common/pod/pod_tracks_gear.cpp
+	common/pod/pod_tracks_tooth.hpp
 	common/pod/pod_tracks_tooth.cpp
 	common/aabb.hpp
 	common/aabb.cpp

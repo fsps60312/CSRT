@@ -1,9 +1,9 @@
 #include<common/pod/pod_propeller.hpp>
 namespace pod {
-	const std::map<PodPropeller::Types,PodPropeller::Description>PodPropeller::descriptions = { {
+	const std::map<PodPropeller::Types, PodPropeller::Description>PodPropeller::descriptions = { {
 			Types::Basic,Description({
-					BladeSetDescription(BladeSet::Types::Basic,2.0,false,1),
-					BladeSetDescription(BladeSet::Types::Basic,2.0,true,0.5)
+					BladeSetDescription(propeller::BladeSet::Types::Basic,2.0,false,1),
+					BladeSetDescription(propeller::BladeSet::Types::Basic,2.0,true,0.5)
 				}
 			)
 		}
@@ -13,7 +13,7 @@ namespace pod {
 		if (fold_state < 0.7) {
 			const double f = fold_state / 0.7;
 			for (auto v : bladesets) v->SetFoldState(f);
-			SetTransform(basic_transform*matrix::TranslateD(glm::dvec3(0, 0, std::sin(f * PI / 2) * (max_height - height))));
+			SetTransform(basic_transform * matrix::TranslateD(glm::dvec3(0, 0, std::sin(f * PI / 2) * (max_height - height))));
 		} else {
 			const double h = (1 - fold_state) / 0.3;
 			for (auto v : bladesets) v->SetFoldState(1);
@@ -28,7 +28,7 @@ namespace pod {
 		const RigidBody* rb = pod->GetRigidBody();
 		return glm::dot(rb->velocity, glm::dvec3(-std::sin(rb->theta), std::cos(rb->theta), 0.0));
 	}
-	double PodPropeller::GetAirFriction(const double air_speed){
+	double PodPropeller::GetAirFriction(const double air_speed) {
 		return 0.5 * std::pow(air_speed, 2) + 0.01 * std::abs(air_speed);
 	}
 	void PodPropeller::Advance(const double secs) {
@@ -36,8 +36,7 @@ namespace pod {
 		//keyboard control
 		if (environment::IsKeyDown(GLFW_KEY_S)) {
 			friction_torque += (omega > 0 ? -1 : 1) * std::min(max_torque, omega != 0 ? max_power / std::abs(omega) : FLT_MAX);
-		}
-		else if (environment::IsKeyDown(GLFW_KEY_W)) {
+		} else if (environment::IsKeyDown(GLFW_KEY_W)) {
 			torque += std::min(max_torque, omega > 0 ? max_power / omega : FLT_MAX);
 		}
 		bool want_to_fold = false;
@@ -58,11 +57,11 @@ namespace pod {
 
 		//folding
 		SetFoldState(glm::clamp(fold_state + (want_to_fold ? 1 : -1) * secs / folding_time, 0.0, 1.0));
-		for (BladeSet* bladeset : bladesets)bladeset->Advance(secs);
+		for (propeller::BladeSet* bladeset : bladesets)bladeset->Advance(secs);
 	}
 	PodPropeller::PodPropeller(PodInterface* pod, const Types propeller_type, const glm::dmat4& basic_transform) :pod(pod), basic_transform(basic_transform) {
 		for (const auto& bladeset_description : descriptions.at(propeller_type).bladesets) {
-			BladeSet* bladeset = new BladeSet(
+			propeller::BladeSet* bladeset = new propeller::BladeSet(
 				this,
 				bladeset_description.type,
 				bladeset_description.radius,
@@ -88,7 +87,7 @@ namespace pod {
 		children.insert(pole);
 		SetFoldState(0);
 	}
-	PodPropeller::BladeSetDescription::BladeSetDescription(const BladeSet::Types type, const double radius, const bool reversed, const double height, const double speed_ratio, const double theta_offset) :
+	PodPropeller::BladeSetDescription::BladeSetDescription(const propeller::BladeSet::Types type, const double radius, const bool reversed, const double height, const double speed_ratio, const double theta_offset) :
 		type(type), radius(radius), reversed(reversed), height(height), speed_ratio(speed_ratio), theta_offset(theta_offset) {}
 	PodPropeller::Description::Description(const std::vector<BladeSetDescription>& bladesets) : bladesets(bladesets) {}
 }
