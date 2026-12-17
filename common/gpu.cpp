@@ -42,7 +42,8 @@ GPU::GPU(){
 
 		// Identify a vertex Buffer Object
 		//glGenBuffers(1, &materialBuffer);
-		glGenBuffers(1, &trianglesBuffer);
+		glGenBuffers(1, &triGeomBuffer);
+		glGenBuffers(1, &triAttrBuffer);
 		glGenBuffers(1, &materialsBuffer);
 		glGenBuffers(1, &texturesBuffer);
 		glGenBuffers(1, &lightsBuffer);
@@ -131,9 +132,30 @@ void GPU::SendStorageBuffers() const {
 
 		const GLenum dynamic_usage = GL_STREAM_DRAW;
 
-		const auto padded_triangles = Padded(triangles);
-		glBindBuffer(GL_SHADER_STORAGE_BUFFER, trianglesBuffer); gl_check_error();
-		glBufferData(GL_SHADER_STORAGE_BUFFER, 4U * padded_triangles.size(), padded_triangles.data(), dynamic_usage); gl_check_error();
+		static std::vector<TriangleGeomData> tri_geom;
+		static std::vector<TriangleAttrData> tri_attr;
+		tri_geom.resize(triangles.size());
+		tri_attr.resize(triangles.size());
+		for (size_t i = 0; i < triangles.size(); i++) {
+			const auto& t = triangles[i];
+			const auto& v = t.GetVertices();
+			const glm::vec3 v0(v[0]);
+			const glm::vec3 v1(v[1]);
+			const glm::vec3 v2(v[2]);
+			tri_geom[i].v0 = v0;
+			tri_geom[i].e1 = v1 - v0;
+			tri_geom[i].e2 = v2 - v0;
+			tri_attr[i].uv0 = glm::vec2(t.uv[0]);
+			tri_attr[i].uv1 = glm::vec2(t.uv[1]);
+			tri_attr[i].uv2 = glm::vec2(t.uv[2]);
+			tri_attr[i].material_id = t.material_id;
+		}
+
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, triGeomBuffer); gl_check_error();
+		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(TriangleGeomData) * tri_geom.size(), tri_geom.data(), dynamic_usage); gl_check_error();
+
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, triAttrBuffer); gl_check_error();
+		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(TriangleAttrData) * tri_attr.size(), tri_attr.data(), dynamic_usage); gl_check_error();
 
 		const auto padded_materials = Padded(materials);
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, materialsBuffer); gl_check_error();
@@ -146,10 +168,11 @@ void GPU::SendStorageBuffers() const {
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhBuffer); gl_check_error();
 		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(BVHNodeData) * bvh_nodes.size(), bvh_nodes.data(), dynamic_usage); gl_check_error();
 	}
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, trianglesBuffer); gl_check_error();
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, triGeomBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, materialsBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, lightsBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, bvhBuffer); gl_check_error();
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, triAttrBuffer); gl_check_error();
 }
 
 void GPU::SendUniforms()const {
@@ -191,26 +214,6 @@ std::vector<glm::mat3x4> GPU::Padded(const std::vector<glm::mat3>&s)const {
 	std::vector<glm::mat3x4>ret;
 	ret.reserve(s.size());
 	for (const auto& v : s)ret.emplace_back(glm::vec4(v[0], 0.0f), glm::vec4(v[1], 0.0f), glm::vec4(v[2], 0.0f));
-	return ret;
-}
-std::vector<uint32_t> GPU::Padded(const std::vector<Triangle>&triangles)const {
-	std::vector<uint32_t>ret;
-	ret.reserve(triangles.size() * 20);
-	for (const auto& triangle : triangles) {
-		const auto vertices = triangle.GetVertices();
-		for (int i = 0; i < 3; i++) {
-			ret.push_back(glm::floatBitsToUint(float(vertices[i].x)));
-			ret.push_back(glm::floatBitsToUint(float(vertices[i].y)));
-			ret.push_back(glm::floatBitsToUint(float(vertices[i].z)));
-			ret.push_back(0);
-		}
-		for (int i = 0; i < 3; i++) {
-			ret.push_back(glm::floatBitsToUint(float(triangle.uv[i].x)));
-			ret.push_back(glm::floatBitsToUint(float(triangle.uv[i].y)));
-		}
-		ret.push_back(triangle.material_id);
-		ret.push_back(0);
-	}
 	return ret;
 }
 std::vector<uint32_t> GPU::Padded(const std::vector<Material>& materials)const {

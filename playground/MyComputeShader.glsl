@@ -11,10 +11,19 @@ layout(rgba16f, binding = 0) uniform image2D img_output;
 // Scene Data Structures (packed in std430 layout by GPU::Padded in common/gpu.cpp)
 // ============================================================================
 
-struct Triangle{
-	mat3 verticez;      // World-space vertex positions: [0]=v0, [1]=v1, [2]=v2
-	mat3x2 uv;          // Per-vertex texture coordinates: [0]=uv0, [1]=uv1, [2]=uv2
-	int material_id;    // Index into buf_material[]
+// Hot traversal-only triangle geometry (48 bytes, precomputed edges e1/e2).
+struct TriangleGeom {
+	vec3 v0; float _pad0;
+	vec3 e1; float _pad1; // v1 - v0
+	vec3 e2; float _pad2; // v2 - v0
+};
+// Cold shading-only triangle attributes (32 bytes, fetched once per shaded hit).
+struct TriangleAttr {
+	vec2 uv0;
+	vec2 uv1;
+	vec2 uv2;
+	int material_id;
+	int _pad;
 };
 struct Material{
 	vec3 ambient;          // Ambient RGB color (used when untextured)
@@ -36,11 +45,12 @@ struct BVHNode {
 
 // Shader Storage Buffer Objects (SSBOs) uploaded from the CPU each frame (except textures,
 // which are only re-uploaded when new textures are lazily loaded):
-layout(std430,  binding = 0) buffer trianglez    { Triangle buf_triangle[]; };             // Triangles sorted in BVH leaf order
-layout(std430,  binding = 1) buffer materials    { Material buf_material[]; };             // Material table
-layout(std430,  binding = 2) buffer textures     { vec4     buf_texture[];  };             // Flattened RGBA pixels of all loaded textures
-layout(std430,  binding = 3) buffer lights       { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
-layout(std430,  binding = 4) buffer bvh_nodes    { BVHNode  buf_bvh[];      };             // Compact 32-byte BVH nodes (index 0 = root)
+layout(std430,  binding = 0) buffer triangle_geom { TriangleGeom buf_tri_geom[]; };         // Hot geometry (v0, e1, e2) in BVH leaf order
+layout(std430,  binding = 1) buffer materials     { Material     buf_material[]; };         // Material table
+layout(std430,  binding = 2) buffer textures      { vec4         buf_texture[];  };         // Flattened RGBA pixels of all loaded textures
+layout(std430,  binding = 3) buffer lights        { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
+layout(std430,  binding = 4) buffer bvh_nodes     { BVHNode      buf_bvh[];      };         // Compact 32-byte BVH nodes (index 0 = root)
+layout(std430,  binding = 5) buffer triangle_attr { TriangleAttr buf_tri_attr[]; };         // Cold shading attributes (uv0..uv2, material_id)
 
 const float PI    = acos(-1);
 // Largest representable 32-bit float; used as "no intersection / infinity".
@@ -94,43 +104,34 @@ float random_float(){
 // Ray-Triangle & Ray-AABB Intersection Primitives
 // ============================================================================
 
-mat3 GetTriangle(in int obj_id){
-	mat3 tri=buf_triangle[obj_id].verticez;
-	return tri;
-}
-
 // Moller-Trumbore ray-triangle intersection with backface culling.
-// Solves: r.pos + t * r.dir = v0 + s1 * (v1 - v0) + s2 * (v2 - v0)
+// Solves: r.pos + t * r.dir = v0 + s1 * e1 + s2 * e2 (edges e1/e2 precomputed on CPU)
 // Updates r.obj, r.t, and r.uv if a closer valid hit (0 < t < r.t) is found.
 void TriangleIntersect(inout Ray r, in int obj_id) {
 	// Skip the triangle we just passed through (prevents self-intersection on translucent surfaces)
 	if (obj_id == r.pre_obj) return;
-	const mat3 tri = GetTriangle(obj_id);
+	const TriangleGeom geom = buf_tri_geom[obj_id];
 
-	// Edge vectors from v0
-	const vec3 t1 = tri[1] - tri[0];
-	const vec3 t2 = tri[2] - tri[0];
-
-	// det = dot(t1, cross(r.dir, t2)) == dot(cross(t1, t2), -r.dir)
+	// det = dot(e1, cross(r.dir, e2)) == dot(cross(e1, e2), -r.dir)
 	// Positive det means the ray hits the front face; <= 0 means backface or parallel ray.
-	const vec3 pvec = cross(r.dir, t2);
-	const float det = dot(t1, pvec);
+	const vec3 pvec = cross(r.dir, geom.e2);
+	const float det = dot(geom.e1, pvec);
 	if (det <= 1e-8f) return;
 
 	const float inv_det = 1.0f / det;
-	const vec3 o = r.pos - tri[0];
+	const vec3 o = r.pos - geom.v0;
 
 	// First barycentric coordinate s1 (weight of vertex v1); must lie in [0, 1]
 	const float s1 = dot(o, pvec) * inv_det;
 	if (s1 < 0.0f || s1 > 1.0f) return;
 
 	// Second barycentric coordinate s2 (weight of vertex v2); requires s2 >= 0 and s1 + s2 <= 1
-	const vec3 qvec = cross(o, t1);
+	const vec3 qvec = cross(o, geom.e1);
 	const float s2 = dot(r.dir, qvec) * inv_det;
 	if (s2 < 0.0f || s1 + s2 > 1.0f) return;
 
 	// Distance t along the ray; keep hit only if in front of origin and closer than current r.t
-	const float t = dot(t2, qvec) * inv_det;
+	const float t = dot(geom.e2, qvec) * inv_det;
 	if (t > 0.0f && t < r.t) {
 		r.obj = obj_id;
 		r.t   = t;
@@ -297,12 +298,8 @@ void Intersect(inout Ray r){
 	BVHIntersect(r);
 	if(r.obj != -1)
 	{
-		int  id = r.obj;
-		mat3 tri=GetTriangle(id);
-		
-		vec3 t1 = tri[1] - tri[0],
-			 t2 = tri[2] - tri[0];
-		r.n = normalize(cross(t1, t2));
+		const TriangleGeom geom = buf_tri_geom[r.obj];
+		r.n = normalize(cross(geom.e1, geom.e2));
 		r.pos+=r.dir*r.t;
 	}
 }
@@ -320,8 +317,8 @@ vec3 GetTextureColor(in ivec3 info,in vec2 uv){
 }
 
 // Fetches surface shading colors for a triangle hit (using barycentric coords `uv`).
-void GetColors(in Triangle tri,in vec2 uv,out vec3 ambient_color,out vec3 diffuse_color,out vec3 specular_color,out float ks_exp){
-	const Material mtl=buf_material[tri.material_id];
+void GetColors(in TriangleAttr attr,in vec2 uv,out vec3 ambient_color,out vec3 diffuse_color,out vec3 specular_color,out float ks_exp){
+	const Material mtl=buf_material[attr.material_id];
 	specular_color = mtl.specular;
 	ks_exp         = mtl.specular_exp;
 	if(mtl.diffuse_texture.z==-1){
@@ -330,16 +327,16 @@ void GetColors(in Triangle tri,in vec2 uv,out vec3 ambient_color,out vec3 diffus
 		diffuse_color  = mtl.diffuse;
 	}else{
 		// Interpolate per-vertex texture UVs using barycentric weights: (1 - s1 - s2)*uv0 + s1*uv1 + s2*uv2
-		diffuse_color=GetTextureColor(mtl.diffuse_texture,tri.uv[1]*uv.x+tri.uv[2]*uv.y+tri.uv[0]*(1.0f-uv.x-uv.y));
+		diffuse_color=GetTextureColor(mtl.diffuse_texture,attr.uv1*uv.x+attr.uv2*uv.y+attr.uv0*(1.0f-uv.x-uv.y));
 		ambient_color=diffuse_color*0.5f;
 	}
 }
 
 // Computes Blinn-Phong direct lighting + hard ray-traced shadows from all point lights.
-vec3 PhongLighting(in Ray ray){
+vec3 PhongLighting(in Ray ray, in TriangleAttr attr){
 	vec3 ambient_color,diffuse_color,specular_color;
 	float ks_exp;
-	GetColors(buf_triangle[ray.obj],ray.uv,ambient_color,diffuse_color,specular_color,ks_exp);
+	GetColors(attr,ray.uv,ambient_color,diffuse_color,specular_color,ks_exp);
 
 	vec3 ret = ambient_color;
 	for(int i=0;i<light_count;i++){
@@ -390,8 +387,9 @@ vec3 RayTracing(in Ray r)
 		Intersect(r);
 		
 		if(r.obj == -1)break; // Ray escaped into background (black)
-		const float alpha = buf_material[buf_triangle[r.obj].material_id].alpha;
-		rgb += PhongLighting(r) * r.i * alpha;
+		const TriangleAttr attr = buf_tri_attr[r.obj];
+		const float alpha = buf_material[attr.material_id].alpha;
+		rgb += PhongLighting(r, attr) * r.i * alpha;
 		r.i *= (1.0f - alpha);
 		// Nudge origin slightly past the surface before continuing to the next layer
 		r.pos += 1e-5f * r.dir;

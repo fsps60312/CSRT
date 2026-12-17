@@ -21,12 +21,31 @@
 
 
 
+// Compact std430-aligned triangle buffers split into hot traversal geometry (48 B)
+// and cold shading attributes (32 B) so BVH traversal never fetches UVs/material IDs.
+struct alignas(16) TriangleGeomData {
+	glm::vec3 v0; float _pad0 = 0.0f;
+	glm::vec3 e1; float _pad1 = 0.0f; // v1 - v0
+	glm::vec3 e2; float _pad2 = 0.0f; // v2 - v0
+};
+static_assert(sizeof(TriangleGeomData) == 48, "TriangleGeomData must be 48 bytes for std430");
+
+struct alignas(8) TriangleAttrData {
+	glm::vec2 uv0;
+	glm::vec2 uv1;
+	glm::vec2 uv2;
+	int material_id = 0;
+	int _pad = 0;
+};
+static_assert(sizeof(TriangleAttrData) == 32, "TriangleAttrData must be 32 bytes for std430");
+
 // Delete after Assimp finish
 class GPU {
 
 private:
 	size_t uploaded_texture_size = 0;
-	GLuint trianglesBuffer = 0;
+	GLuint triGeomBuffer   = 0;
+	GLuint triAttrBuffer   = 0;
 	GLuint materialsBuffer = 0;
 	GLuint texturesBuffer  = 0;
 	GLuint lightsBuffer    = 0;
@@ -41,7 +60,6 @@ private:
 	std::vector<glm::vec4> Padded(const std::vector<glm::vec3>& s)const;
 	std::vector<glm::ivec4> Padded(const std::vector<glm::ivec3>& s)const;
 	std::vector<glm::mat3x4> Padded(const std::vector<glm::mat3>& s)const;
-	std::vector<uint32_t> Padded(const std::vector<Triangle>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Material>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Light>& s)const;
 public:
