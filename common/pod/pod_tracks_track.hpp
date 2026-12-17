@@ -28,7 +28,9 @@ namespace pod {
 			bool IsOnGround()const;
 			bool IsAnyGearOnGround()const;
 			double GetTrackSpeed()const;
-			void Advance(const double secs)override;
+			void UpdateVelocity(const double secs)override;
+			void UpdatePosition(const double secs)override;
+			void PrepareRender()override;
 			block::Block* CollideFront()const;
 			void ApplyTranslate(const glm::dvec3& offset);
 			Track(PodInterface* pod, const glm::dvec3& offset);

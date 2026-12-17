@@ -1,44 +1,47 @@
 #include<common/game.hpp>
+#include<algorithm>
 
 void Game::Init() {
 	//gpu = GPU(/*NOW_MODEL + std::string(".obj")*/);
 }
-void Game::Launch() {}
-void Game::Pause(){}
-void Game::Resume(){}
-void Game::ReadSaveFile(std::ifstream& file_stream){}
-void Game::WriteSaveFile(std::ofstream& file_stream){}
-void Game::Render(){
+void Game::Launch() {
+	gpu.obj->PrepareRender();
+}
+void Game::Pause() {}
+void Game::Resume() {}
+void Game::ReadSaveFile(std::ifstream& file_stream) {}
+void Game::WriteSaveFile(std::ofstream& file_stream) {}
+void Game::Render() {
 	camera::ComputeMatricesFromInputs();
+	gpu.obj->PrepareRender();
 	gpu.Send();
 	gpu.Dispatch();
 }
 void Game::Advance(std::chrono::nanoseconds timespan) {
-	if (timespan.count() == 0)return;
-	const double secs = timespan.count() / 1000000000.0;
-	if (secs > 1.0 / 60) {
-		Advance(timespan / 2);
-		Advance(timespan / 2);
-	} else {
-		gpu.obj->PrepareForRound();
-		gpu.obj->Update(secs);
-		gpu.obj->Advance(secs);
+	if (timespan.count() <= 0)return;
+	double remaining = std::min(timespan.count() / 1000000000.0, 0.05);
+	while (remaining > 1e-9) {
+		gpu.obj->ResetForces();
+		gpu.obj->ComputeForces();
+		const double dt = std::min(remaining, std::max(gpu.obj->GetMaxSafeDt(remaining), 1e-6));
+		gpu.obj->UpdateVelocity(dt);
+		gpu.obj->UpdatePosition(dt);
+		remaining -= dt;
 	}
-	//model.obj->Advance(0.01);
 }
 void Game::ReceiveKey(Keys key) {
 	switch (key) {
 	/*case Keys::D1:
 		light.x += 1.0f; break;
-	case Keys::D2:	
+	case Keys::D2:
 		light.x -= 1.0f; break;
-	case Keys::D3:	
+	case Keys::D3:
 		light.y += 1.0f; break;
-	case Keys::D4:	
+	case Keys::D4:
 		light.y -= 1.0f; break;
-	case Keys::D5:	
+	case Keys::D5:
 		light.z += 1.0f; break;
-	case Keys::D6:	
+	case Keys::D6:
 		light.z -= 1.0f; break;*/
 	case Keys::F1:break;
 	case Keys::F2:break;

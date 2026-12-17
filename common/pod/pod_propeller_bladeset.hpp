@@ -31,7 +31,8 @@ namespace pod {
 			void SetHeight(const double height);
 			enum class Types { Basic };
 			const static std::map<Types, Description>descriptions;
-			void Advance(const double secs)override;
+			void UpdatePosition(const double secs)override;
+			void PrepareRender()override;
 			BladeSet(PodPropeller* propeller, const Types type, const double radius, const bool reversed, const double speed_ratio, const double theta_offset);
 		};
 	}

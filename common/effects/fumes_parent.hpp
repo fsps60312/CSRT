@@ -6,6 +6,6 @@ namespace effects {
 	class FumesParent :public VisibleObject {
 	public:
 		std::vector<VisibleObject*>to_erase;
-		void Update(const double secs)override;
+		void UpdatePosition(const double secs)override;
 	};
 }

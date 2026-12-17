@@ -25,11 +25,9 @@ namespace pod {
 			void RotateYAlongWithPod();
 			void ApplyReactForceWithPod();
 			void InverseVelocityIfCollideWithBlocks();
-			bool IsRigidBodyMoveTooMuch(const double secs)const;
 			void MoveGearBackToTouchSurface(const glm::dvec3& dir);
-			void AdvanceRigidBody(const double secs);
 			void Rotate(const double len);
-			block::Block* collided;
+			block::Block* collided = NULL;
 		public:
 			const double radius;
 			const double suspension_hardness;
@@ -41,9 +39,12 @@ namespace pod {
 			glm::dvec3 GetReactForce()const;
 			double GetBackToTrackDv() const;
 			void ApplyTranslate(const glm::dvec3& offset);
-			void PrepareForRound()override;
-			void Update(const double secs)override;
-			void Advance(const double secs)override;
+			void ResetForces()override;
+			void ComputeForces()override;
+			double GetMaxSafeDt(const double max_dt)const override;
+			void UpdateVelocity(const double secs)override;
+			void UpdatePosition(const double secs)override;
+			void PrepareRender()override;
 			Gear(const glm::dvec3& relative_position, const double radius, const double suspension_hardness, const double mass, PodInterface* pod, Track* track);
 		};
 	}

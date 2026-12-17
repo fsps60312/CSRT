@@ -36,9 +36,12 @@ namespace pod {
 			for (Gear* gear : ground_gears)if (!gear->IsOnGround())return false;
 			return true;
 		}
-		void Track::Advance(const double secs) {
+		void Track::UpdateVelocity(const double secs) {
 			UpdateTrackSpeed(secs);
-			for (auto& ch : children)ch->Advance(secs); // render first so teeth will be at correct position
+			VisibleObject::UpdateVelocity(secs);
+		}
+		void Track::UpdatePosition(const double secs) {
+			VisibleObject::UpdatePosition(secs);
 			double combined_gear_mass = 0, combined_weighted_gear_back_to_track_dv = 0;
 			for (auto& gear : gears) {
 				combined_gear_mass += gear->mass;
@@ -48,10 +51,11 @@ namespace pod {
 			const double chainLength = GetChainLength(gears);
 			track_cycle_position -= secs * track_cycle_speed / chainLength;
 			track_cycle_position = std::fmod(std::fmod(track_cycle_position, 1) + 1, 1);
-			//std::clog << "hi" << std::endl;
+		}
+		void Track::PrepareRender() {
+			VisibleObject::PrepareRender();
 			for (int i = 0; i < (int)teeth.size(); i++) {
 				const glm::dvec3& position = GetToothPosition(gears, fmod((double)i / (int)teeth.size() + track_cycle_position, 1));
-				//std::clog << "\t" << position.x << "\t" << position.y << "\t" << position.z << std::endl;
 				teeth[i]->SetPosition(position);
 			}
 		}

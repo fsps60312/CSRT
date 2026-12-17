@@ -39,6 +39,6 @@ namespace block {
 		Block* GetBlock(const int x, const int y)const;
 		bool Destroy(const Block* block);
 		Blocks(const glm::dvec3 &anchor);
-		void Update(const double secs)override;
+		void PrepareRender()override;
 	};
 }

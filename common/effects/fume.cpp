@@ -4,14 +4,19 @@ namespace effects {
 	void Fume::AddFume(const glm::dvec3& initial_position, const glm::dvec3& speed, const double initial_radius, const double final_radius, const double initial_alpha, const double period) {
 		fumes_parent->children.insert(new Fume(initial_position, speed, initial_radius, final_radius, initial_alpha, period));
 	}
-	void Fume::Update(const double secs) {
+	void Fume::UpdatePosition(const double secs) {
 		time_passed += secs;
 		if (time_passed >= total_period) {
 			fumes_parent->to_erase.push_back(this);
-			if (material_counter != -1)Material::DeleteMaterialId("fume_" + std::to_string(material_counter));
+			if (material_counter != -1) {
+				Material::DeleteMaterialId("fume_" + std::to_string(material_counter));
+				material_counter = -1;
+			}
 			return;
 		}
 		theta = std::fmod(theta + omega * secs, 2.0 * PI);
+	}
+	void Fume::PrepareRender() {
 		VisibleObject::Delete(*children.begin());
 		children.erase(children.begin());
 		children.insert(new VisibleObject(GetTriangles()));

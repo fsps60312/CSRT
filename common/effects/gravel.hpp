@@ -17,7 +17,11 @@ namespace effects {
 		std::vector<Triangle>GetTriangles()const;
 		glm::dmat4 GetTransform()const;
 	public:
-		void Advance(const double secs)override;
+		void ResetForces()override;
+		void ComputeForces()override;
+		void UpdateVelocity(const double secs)override;
+		void UpdatePosition(const double secs)override;
+		void PrepareRender()override;
 		Gravel(const glm::dvec3& initial_position, const glm::dvec3& initial_speed);
 	};
 }

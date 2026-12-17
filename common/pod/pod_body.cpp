@@ -16,8 +16,9 @@ namespace pod {
 	void PodBody::ApplyTranslate(const glm::dvec3& offset) {
 		rb.position += offset;
 	}
-	void PodBody::PrepareForRound() {
+	void PodBody::ResetForces() {
 		rb.Reset();
+		VisibleObject::ResetForces();
 	}
 	double PodBody::GetCorrectiveAlpha()const {
 		const double t = -10 * rb.theta - rb.omega;
@@ -139,19 +140,23 @@ namespace pod {
 			effects::Fume::AddFume(matrix::Multiply(GetMatrixT() * GetMatrixZ() * GetMatrixY(), pos), matrix::Multiply(GetMatrixY(), speed), 0.1, 1.5, 0.1, 3);
 		}
 	}
-	void PodBody::Update(const double secs) {
-		//if (pod->IsPodStableOnGround())std::clog << "stable!" << std::endl;
+	void PodBody::ComputeForces() {
 		if (pod->IsOnGround())on_ground_counter = 0.5;
 		propeller->default_fold_state = on_ground_counter > 0.0;
-		UpdateDigIntention(secs);
 		UpdateRotationY();
 		UpdateRotationZ();
 		UpdateRigidBody();
-		UpdateFume(secs);
-		Light::glob_lights[0] = Light(rb.position + glm::dvec3(constants::block_width * 10, constants::block_height * 8, 50), 3000);
-		Light::glob_lights[1] = Light(rb.position + glm::dvec3(-constants::block_width * 8, constants::block_height * 6, 20), 2000);
-		for (auto& ch : children)ch->Update(secs);
-		on_ground_counter = std::max(0.0, on_ground_counter - secs);
+		VisibleObject::ComputeForces();
+	}
+	double PodBody::GetMaxSafeDt(const double max_dt)const {
+		double dt = std::min(max_dt, 1e-3);
+		dt = rb.GetMaxSafeDt(dt, body_radius / 5.0);
+		return VisibleObject::GetMaxSafeDt(dt);
+	}
+	void PodBody::UpdateVelocity(const double secs) {
+		rb.UpdateVelocity(secs);
+		rb.velocity.z = 0;
+		VisibleObject::UpdateVelocity(secs);
 	}
 	void PodBody::AdvanceCamera(const double secs) {
 		const double look_offset = 1.3;
@@ -191,7 +196,7 @@ namespace pod {
 			glm::dvec3(r,r,0)}) {
 			const glm::dvec3& pre_pos = matrix::Multiply(matrix::TranslateD(rb._position) * matrix::RotateD(glm::dvec3(0, 0, 1), rb._theta), offset);
 			const glm::dvec3& now_pos = matrix::Multiply(GetMatrixT() * GetMatrixZ(), offset);
-			if (!block::IsCollidable(pre_pos)&&block::IsCollidable(now_pos)) {
+			if (!block::IsCollidable(pre_pos) && block::IsCollidable(now_pos)) {
 				const glm::ivec2& pre_posid = block::GetPositionId(pre_pos), now_posid = block::GetPositionId(now_pos);
 				const glm::vec3 points_velocity = rb.GetVelocityAt(offset);
 				if (now_posid.y == pre_posid.y - 1 && points_velocity.y < 0) { // collide down
@@ -235,35 +240,26 @@ namespace pod {
 		}
 		// TODO
 	}
-	bool PodBody::IsRigidBodyMoveTooMuch(const double secs)const {
-		//return true;
-		if (secs > 1e-3) return true;
-		const double dif = glm::length(rb.position - rb._position);
-		if (dif > body_radius / 5) return true;
-		return false;
-	}
-	void PodBody::AdvanceRigidBody(const double secs) {
-		rb.Advance(secs);
-		if (IsRigidBodyMoveTooMuch(secs)) {
-			rb.Restore();
-			AdvanceRigidBody(secs / 2);
-			AdvanceRigidBody(secs / 2);
-		} else {
-			InverseVelocityIfCollideWithBlocks();
-		}
-	}
-	void PodBody::Advance(const double secs) {
-		propeller->Advance(secs);
+	void PodBody::UpdatePosition(const double secs) {
+		UpdateDigIntention(secs);
+		UpdateFume(secs);
 		mylib::SmoothTo(rotation_y, desired_rotation_y, secs, std::max(std::abs(desired_rotation_y - rotation_y) / PI, 0.2) * 0.2);
-		//const glm::dvec3 v = rb.force / rb.mass;
-		//std::clog << "body.rb: " << v.x << "," << v.y << "," << v.z << std::endl;
-		AdvanceRigidBody(secs);
+		rb.UpdatePosition(secs);
+		rb.position.z = 0;
+		InverseVelocityIfCollideWithBlocks();
 		AdvanceCamera(secs);
+		on_ground_counter = std::max(0.0, on_ground_counter - secs);
+		VisibleObject::UpdatePosition(secs);
+	}
+	void PodBody::PrepareRender() {
 		const glm::dmat4& mat_t = GetMatrixT(), & mat_z = GetMatrixZ(), & mat_y = GetMatrixY();
-		SetTransform(mat_t * mat_z * mat_y);
-		const glm::dmat4& trans = mat_t * mat_z * mat_y;
+		const glm::dmat4 trans = mat_t * mat_z * mat_y;
+		SetTransform(trans);
+		Light::glob_lights[0] = Light(rb.position + glm::dvec3(constants::block_width * 10, constants::block_height * 8, 50), 3000);
+		Light::glob_lights[1] = Light(rb.position + glm::dvec3(-constants::block_width * 8, constants::block_height * 6, 20), 2000);
 		Light::glob_lights[2] = Light(matrix::Multiply(trans, glm::dvec3(body_radius + 0.2, body_radius, -body_radius)), 100);
 		Light::glob_lights[3] = Light(matrix::Multiply(trans, glm::dvec3(body_radius + 0.2, body_radius, body_radius)), 100);
+		VisibleObject::PrepareRender();
 	}
 	const double PodBody::body_radius = 1.5;
 	std::vector<Triangle>PodBody::GetSpotLightTrianlges()const {
@@ -297,8 +293,8 @@ namespace pod {
 	}
 	PodBody::PodBody(PodInterface* pod) :
 		pod(pod),
-		propeller(new PodPropeller(pod, PodPropeller::Types::Basic, matrix::TranslateD(glm::dvec3(0, 1.5, 0))* matrix::RotateD(glm::dvec3(1, 0, 0), -PI / 2))),
-		drill(new PodDrill(pod, 1.5, 50, matrix::TranslateD(glm::dvec3(1.5, 0, 0))* matrix::RotateD(glm::dvec3(0, 1, 0), 90.0 / 180 * PI))) {
+		propeller(new PodPropeller(pod, PodPropeller::Types::Basic, matrix::TranslateD(glm::dvec3(0, 1.5, 0)) * matrix::RotateD(glm::dvec3(1, 0, 0), -PI / 2))),
+		drill(new PodDrill(pod, 1.5, 50, matrix::TranslateD(glm::dvec3(1.5, 0, 0)) * matrix::RotateD(glm::dvec3(0, 1, 0), 90.0 / 180 * PI))) {
 		rb.mass = 0.8;
 		//rb.theta = 0.2;
 		children.insert(new VisibleObject(GetTriangles()));

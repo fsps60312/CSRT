@@ -38,8 +38,6 @@ namespace pod {
 		void UpdateFume(const double secs);
 		void InverseVelocityIfCollideWithBlocks();
 		void AdvanceCamera(const double secs);
-		void AdvanceRigidBody(const double secs);
-		bool IsRigidBodyMoveTooMuch(const double secs)const;
 	public:
 		glm::dmat4 GetMatrixY()const;
 		glm::dmat4 GetMatrixZ()const;
@@ -48,9 +46,12 @@ namespace pod {
 		glm::dvec3 GetForce()const;
 		double GetCorrectiveAlpha()const;
 		void ApplyTranslate(const glm::dvec3& offset);
-		PodBody(PodInterface *parent);
-		void PrepareForRound()override;
-		void Update(const double secs)override;
-		void Advance(const double secs)override;
+		PodBody(PodInterface* parent);
+		void ResetForces()override;
+		void ComputeForces()override;
+		double GetMaxSafeDt(const double max_dt)const override;
+		void UpdateVelocity(const double secs)override;
+		void UpdatePosition(const double secs)override;
+		void PrepareRender()override;
 	};
 }

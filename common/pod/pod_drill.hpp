@@ -18,7 +18,8 @@ namespace pod {
 	public:
 		void SetFoldTarget(const double fold_target);
 		double GetFoldState()const;
-		void Update(const double secs)override;
+		void UpdatePosition(const double secs)override;
+		void PrepareRender()override;
 		PodDrill(PodInterface* pod, const double radius, const int blade_count, const glm::dmat4& basic_transform);
 	};
 }

@@ -47,7 +47,9 @@ namespace pod {
 		double GetOmegaForBladeSets();
 		double GetLiftForce();
 		void SetFoldState(const double fold_state);
-		void Advance(const double secs)override;
+		void UpdateVelocity(const double secs)override;
+		void UpdatePosition(const double secs)override;
+		void PrepareRender()override;
 		PodPropeller(PodInterface* pod, const Types propeller_type, const glm::dmat4& basic_transform);
 	};
 }

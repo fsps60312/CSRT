@@ -15,9 +15,11 @@ namespace pod {
 				children.insert(blade);
 			}
 		}
-		void BladeSet::Advance(const double secs) {
+		void BladeSet::UpdatePosition(const double secs) {
 			theta += (reversed ? -1 : 1) * secs * speed_ratio * 5 * propeller->GetOmegaForBladeSets();
 			theta = std::fmod(theta, 2.0 * PI);
+		}
+		void BladeSet::PrepareRender() {
 			SetTransform(matrix::TranslateD(glm::dvec3(0, 0, height)) * matrix::RotateD(glm::dvec3(0, 0, 1), theta));
 		}
 		void BladeSet::SetHeight(const double height) {

@@ -1,12 +1,15 @@
 #include<common/pod/pod_drill.hpp>
 namespace pod {
-	void PodDrill::Update(const double secs) {
+	void PodDrill::UpdatePosition(const double secs) {
 		const double fold_speed = 2.0;
 		if (fold_target > fold_state) {
-			SetFoldState(std::min(fold_target, fold_state + fold_speed * secs));
+			fold_state = std::min(fold_target, fold_state + fold_speed * secs);
 		} else {
-			SetFoldState(std::max(fold_target, fold_state - fold_speed * secs));
+			fold_state = std::max(fold_target, fold_state - fold_speed * secs);
 		}
+	}
+	void PodDrill::PrepareRender() {
+		SetFoldState(fold_state);
 	}
 	void PodDrill::SetFoldTarget(const double fold_target) {
 		this->fold_target = fold_target;

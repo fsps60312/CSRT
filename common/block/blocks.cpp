@@ -157,7 +157,7 @@ namespace block {
 			y_max = std::max(y_max, hit_point.y);
 		}
 	}
-	void Blocks::Update(const double secs) {
+	void Blocks::PrepareRender() {
 		double x_min, x_max, y_min, y_max;
 		RegionOnXYPlane(x_min, x_max, y_min, y_max);
 		const int

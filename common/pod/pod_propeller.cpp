@@ -31,7 +31,7 @@ namespace pod {
 	double PodPropeller::GetAirFriction(const double air_speed) {
 		return 0.5 * std::pow(air_speed, 2) + 0.01 * std::abs(air_speed);
 	}
-	void PodPropeller::Advance(const double secs) {
+	void PodPropeller::UpdateVelocity(const double secs) {
 		double torque = 0, friction_torque = 0;
 		//keyboard control
 		if (environment::IsKeyDown(GLFW_KEY_S)) {
@@ -39,10 +39,6 @@ namespace pod {
 		} else if (environment::IsKeyDown(GLFW_KEY_W)) {
 			torque += std::min(max_torque, omega > 0 ? max_power / omega : FLT_MAX);
 		}
-		bool want_to_fold = false;
-		if (environment::IsKeyDown(GLFW_KEY_W)) want_to_fold = false;
-		else if (environment::IsKeyDown(GLFW_KEY_S) && std::abs(omega) <= PI / 10) want_to_fold = true;
-		else if (!environment::IsKeyDown(GLFW_KEY_W) && !environment::IsKeyDown(GLFW_KEY_S)) want_to_fold = default_fold_state;
 
 		torque -= GetLiftForce() / 5 * 2;//風導致轉動
 		//friction
@@ -54,10 +50,20 @@ namespace pod {
 		torque += friction_torque;
 		// # omega
 		omega += secs * torque;
+		VisibleObject::UpdateVelocity(secs);
+	}
+	void PodPropeller::UpdatePosition(const double secs) {
+		bool want_to_fold = false;
+		if (environment::IsKeyDown(GLFW_KEY_W)) want_to_fold = false;
+		else if (environment::IsKeyDown(GLFW_KEY_S) && std::abs(omega) <= PI / 10) want_to_fold = true;
+		else if (!environment::IsKeyDown(GLFW_KEY_W) && !environment::IsKeyDown(GLFW_KEY_S)) want_to_fold = default_fold_state;
 
-		//folding
-		SetFoldState(glm::clamp(fold_state + (want_to_fold ? 1 : -1) * secs / folding_time, 0.0, 1.0));
-		for (propeller::BladeSet* bladeset : bladesets)bladeset->Advance(secs);
+		fold_state = glm::clamp(fold_state + (want_to_fold ? 1 : -1) * secs / folding_time, 0.0, 1.0);
+		VisibleObject::UpdatePosition(secs);
+	}
+	void PodPropeller::PrepareRender() {
+		SetFoldState(fold_state);
+		VisibleObject::PrepareRender();
 	}
 	PodPropeller::PodPropeller(PodInterface* pod, const Types propeller_type, const glm::dmat4& basic_transform) :pod(pod), basic_transform(basic_transform) {
 		for (const auto& bladeset_description : descriptions.at(propeller_type).bladesets) {

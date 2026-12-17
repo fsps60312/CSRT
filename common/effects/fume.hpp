@@ -23,7 +23,8 @@ namespace effects {
 		glm::dmat4 GetTransform()const;
 		int GetMaterial();
 	public:
-		void Update(const double secs)override;
+		void UpdatePosition(const double secs)override;
+		void PrepareRender()override;
 		Fume(const glm::dvec3& initial_position, const glm::dvec3& speed, const double initial_radius, const double final_radius, const double initial_alpha, const double period);
 	};
 }

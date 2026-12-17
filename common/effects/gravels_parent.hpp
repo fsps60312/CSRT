@@ -6,6 +6,6 @@ namespace effects {
 	class GravelsParent :public VisibleObject {
 	public:
 		std::vector<VisibleObject*>to_erase;
-		void Advance(const double secs)override;
+		void UpdatePosition(const double secs)override;
 	};
 }

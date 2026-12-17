@@ -19,9 +19,17 @@ namespace effects {
 			matrix::RotateD(glm::dvec3(0, 1, 0), theta_y) *
 			matrix::RotateD(glm::dvec3(0, 0, 1), theta_z);
 	}
-	void Gravel::Advance(const double secs) {
+	void Gravel::ResetForces() {
+		rb.Reset();
+	}
+	void Gravel::ComputeForces() {
 		rb.force = glm::dvec3(0, -constants::gravity, 0);
-		rb.Advance(secs);
+	}
+	void Gravel::UpdateVelocity(const double secs) {
+		rb.UpdateVelocity(secs);
+	}
+	void Gravel::UpdatePosition(const double secs) {
+		rb.UpdatePosition(secs);
 		double x_min, x_max, y_min, y_max;
 		block::Blocks::RegionOnXYPlane(x_min, x_max, y_min, y_max);
 		if (rb.position.x < x_min || x_max < rb.position.x || rb.position.y < y_min || y_max < rb.position.y) {
@@ -31,6 +39,8 @@ namespace effects {
 		theta_x = std::fmod(theta_x + omega_x * secs, 2.0 * PI);
 		theta_y = std::fmod(theta_y + omega_y * secs, 2.0 * PI);
 		theta_z = std::fmod(theta_z + omega_z * secs, 2.0 * PI);
+	}
+	void Gravel::PrepareRender() {
 		SetTransform(GetTransform());
 	}
 	Gravel::Gravel(const glm::dvec3& initial_position, const glm::dvec3& initial_speed) :
