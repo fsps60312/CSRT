@@ -25,15 +25,22 @@ struct Material{
 	float alpha;           // Opacity in [0, 1]: 1 = opaque, < 1 = translucent
 };
 
+// Compact 32-byte BVH node (matches BVHNodeData in common/bvh_node.hpp).
+// Sibling pairs (2k, 2k+1) share a single 64-byte GPU cache line.
+struct BVHNode {
+	vec3 mn;         // AABB min corner
+	int  left_first; // internal (count == 0): left child index (right is left_first + 1); leaf (count > 0): first triangle index
+	vec3 mx;         // AABB max corner
+	int  count;      // 0 = internal node; > 0 = leaf triangle count
+};
+
 // Shader Storage Buffer Objects (SSBOs) uploaded from the CPU each frame (except textures,
 // which are only re-uploaded when new textures are lazily loaded):
 layout(std430,  binding = 0) buffer trianglez    { Triangle buf_triangle[]; };             // Triangles sorted in BVH leaf order
 layout(std430,  binding = 1) buffer materials    { Material buf_material[]; };             // Material table
 layout(std430,  binding = 2) buffer textures     { vec4     buf_texture[];  };             // Flattened RGBA pixels of all loaded textures
 layout(std430,  binding = 3) buffer lights       { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
-layout(std430,  binding = 4) buffer bvh_nodes    { ivec3 buf_bvh_node[];    };             // BVH tree links: x = left child (-1 if leaf), y = right child, z = parent
-layout(std430,  binding = 5) buffer bvh_aabbs    { mat2x3 buf_bvh_aabb[];   };             // Node bounding boxes: [0] = min corner, [1] = max corner
-layout(std430,  binding = 6) buffer bvh_ranges   { ivec2 buf_bvh_range[];   };             // Inclusive triangle index range [x, y] in buf_triangle[]
+layout(std430,  binding = 4) buffer bvh_nodes    { BVHNode  buf_bvh[];      };             // Compact 32-byte BVH nodes (index 0 = root)
 
 const float PI    = acos(-1);
 // Largest representable 32-bit float; used as "no intersection / infinity".
@@ -142,11 +149,10 @@ vec3 SafeInvDir(in vec3 dir) {
 
 // Slab-method ray-AABB intersection over the interval [0, max_t].
 // Returns the entry distance (>= 0) if the ray hits the box, or FLT_MAX on miss.
-float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in int aabb_id) {
-	const mat2x3 aabb = buf_bvh_aabb[aabb_id];
+float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in vec3 aabb_min, in vec3 aabb_max) {
 	// Distance to the near/far planes along each axis (x, y, z)
-	const vec3 v1 = (aabb[0] - ray_pos) * inv_dir;
-	const vec3 v2 = (aabb[1] - ray_pos) * inv_dir;
+	const vec3 v1 = (aabb_min - ray_pos) * inv_dir;
+	const vec3 v2 = (aabb_max - ray_pos) * inv_dir;
 	const vec3 mn = min(v1, v2); // Entry t for each axis slab
 	const vec3 mx = max(v1, v2); // Exit  t for each axis slab
 	// Clamping mn_v >= 0 rejects boxes completely behind the ray;
@@ -157,59 +163,78 @@ float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in int aab
 }
 
 // ============================================================================
-// Stackless Bitmask BVH Traversal
+// Compact Register-Stack BVH Traversal
 // ============================================================================
 // Tree layout invariants guaranteed by BVHNode::Build() (common/bvh_node.cpp):
-//   - Index 0 is unused; index 1 is the root node.
-//   - Every internal node's children are an even/odd sibling pair (2k, 2k+1),
-//     so switching from a child to its sibling is simply `id ^= 1`.
-//   - Maximum depth is capped at 31 so a 32-bit `uint goto_sibling` bitmask can
-//     act as a stack: bit 0 = 1 means "we still need to visit the sibling of the
-//     current node". Shifting left (`<<= 1`) pushes a level; shifting right (`>>= 1`)
-//     pops up to the parent (`buf_bvh_node[id].z`).
+//   - Index 0 is the root node; index 1 is unused padding so every sibling pair
+//     (left_first, left_first + 1) starts on a 64-byte cache-line boundary.
+//   - Maximum depth is capped at 31, so a fixed 32-entry stack never overflows.
+//   - Both children are loaded together from one cache line; the nearer child is
+//     descended directly in registers while (far_id, far_t) is pushed so distant
+//     subtrees can be culled on pop with `stack_t[sp] < r.t` (zero extra fetches).
 
 // Closest-hit BVH traversal: finds the nearest triangle along ray `r`.
 void BVHIntersect(inout Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
+	BVHNode node = buf_bvh[0];
 	// Early-out for rays that miss the entire scene bounding box (e.g., sky pixels)
-	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return;
-	int id = 1;
-	uint goto_sibling = 0u;
+	if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return;
+
+	int   stack[32];
+	float stack_t[32];
+	int   sp = 0;
+
 	while (true) {
-		// Phase 1: Trace down toward the nearest child until hitting a leaf or missing both children
-		while (true) {
-			const ivec3 node = buf_bvh_node[id];
-			if (node.x == -1) {
-				// Leaf node: test all triangles in its contiguous range
-				const ivec2 range = buf_bvh_range[id];
-				for (int i = range.x; i <= range.y; i++) TriangleIntersect(r, i);
+		if (node.count > 0) {
+			// Leaf node: test all triangles in its contiguous range
+			const int end = node.left_first + node.count;
+			for (int i = node.left_first; i < end; i++) {
+				TriangleIntersect(r, i);
+			}
+		} else {
+			// Fetch both sibling children (adjacent 64-byte cache line)
+			const int left_id = node.left_first;
+			const BVHNode left_node  = buf_bvh[left_id];
+			const BVHNode right_node = buf_bvh[left_id + 1];
+			const float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
+			const float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+
+			const bool hit_x = (tx != FLT_MAX);
+			const bool hit_y = (ty != FLT_MAX);
+			if (hit_x && hit_y) {
+				// Descend nearer child in registers; push farther child + entry distance
+				if (tx <= ty) {
+					stack[sp] = left_id + 1;
+					stack_t[sp] = ty;
+					sp++;
+					node = left_node;
+				} else {
+					stack[sp] = left_id;
+					stack_t[sp] = tx;
+					sp++;
+					node = right_node;
+				}
+				continue;
+			} else if (hit_x) {
+				node = left_node;
+				continue;
+			} else if (hit_y) {
+				node = right_node;
+				continue;
+			}
+		}
+
+		// Pop next pending node, culling any whose entry distance >= current closest hit r.t
+		bool popped = false;
+		while (sp > 0) {
+			sp--;
+			if (stack_t[sp] < r.t) {
+				node = buf_bvh[stack[sp]];
+				popped = true;
 				break;
 			}
-			const float tx = AABBIntersect(r.pos, inv_dir, r.t, node.x);
-			const float ty = AABBIntersect(r.pos, inv_dir, r.t, node.y);
-			if (min(tx, ty) == FLT_MAX) break;
-			// Visit the closer child first so r.t shrinks as early as possible
-			id = tx <= ty ? node.x : node.y;
-			goto_sibling <<= 1u;
-			// If both children were hit, mark bit 0 so we remember to visit the farther sibling later
-			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
 		}
-		// Phase 2: Trace back up the tree to the nearest ancestor with an unvisited sibling
-		while (true) {
-			// Walk up via parent pointers while bit 0 is 0 (sibling doesn't need visiting)
-			while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
-				goto_sibling >>= 1u;
-				id = buf_bvh_node[id].z;
-			}
-			// No pending siblings left -> traversal finished
-			if (goto_sibling == 0u) return;
-			// Switch to the pending sibling and clear its pending bit
-			id ^= 1;
-			goto_sibling ^= 1u;
-			// Re-test the sibling AABB against the updated (possibly smaller) r.t;
-			// if now culled, stay in the trace-back loop to skip its entire subtree.
-			if (AABBIntersect(r.pos, inv_dir, r.t, id) != FLT_MAX) break;
-		}
+		if (!popped) return;
 	}
 }
 
@@ -217,37 +242,49 @@ void BVHIntersect(inout Ray r) {
 // blocks the ray closer than r.t (the distance to the light).
 bool HitTest(in Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
-	if (AABBIntersect(r.pos, inv_dir, r.t, 1) == FLT_MAX) return false;
-	int id = 1;
-	uint goto_sibling = 0u;
+	BVHNode node = buf_bvh[0];
+	if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return false;
+
+	int stack[32];
+	int sp = 0;
 	const float initial_t = r.t;
+
 	while (true) {
-		// Phase 1: Trace down
-		while (true) {
-			const ivec3 node = buf_bvh_node[id];
-			if (node.x == -1) {
-				const ivec2 range = buf_bvh_range[id];
-				for (int i = range.x; i <= range.y; i++) {
-					TriangleIntersect(r, i);
-					if (r.t != initial_t) return true; // Occluder found -> early exit
-				}
-				break;
+		if (node.count > 0) {
+			const int end = node.left_first + node.count;
+			for (int i = node.left_first; i < end; i++) {
+				TriangleIntersect(r, i);
+				if (r.t != initial_t) return true; // Occluder found -> early exit
 			}
-			const float tx = AABBIntersect(r.pos, inv_dir, r.t, node.x);
-			const float ty = AABBIntersect(r.pos, inv_dir, r.t, node.y);
-			if (min(tx, ty) == FLT_MAX) break;
-			id = tx <= ty ? node.x : node.y;
-			goto_sibling <<= 1u;
-			if (max(tx, ty) != FLT_MAX) goto_sibling |= 1u;
+		} else {
+			const int left_id = node.left_first;
+			const BVHNode left_node  = buf_bvh[left_id];
+			const BVHNode right_node = buf_bvh[left_id + 1];
+			const float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
+			const float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+
+			const bool hit_x = (tx != FLT_MAX);
+			const bool hit_y = (ty != FLT_MAX);
+			if (hit_x && hit_y) {
+				if (tx <= ty) {
+					stack[sp++] = left_id + 1;
+					node = left_node;
+				} else {
+					stack[sp++] = left_id;
+					node = right_node;
+				}
+				continue;
+			} else if (hit_x) {
+				node = left_node;
+				continue;
+			} else if (hit_y) {
+				node = right_node;
+				continue;
+			}
 		}
-		// Phase 2: Trace back (r.t never shrinks in HitTest, so no sibling re-test needed)
-		while (goto_sibling != 0u && (goto_sibling & 1u) == 0u) {
-			goto_sibling >>= 1u;
-			id = buf_bvh_node[id].z;
-		}
-		if (goto_sibling == 0u) return false;
-		id ^= 1;
-		goto_sibling ^= 1u;
+
+		if (sp == 0) return false;
+		node = buf_bvh[stack[--sp]];
 	}
 }
 

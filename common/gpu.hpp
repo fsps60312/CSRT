@@ -30,9 +30,7 @@ private:
 	GLuint materialsBuffer = 0;
 	GLuint texturesBuffer  = 0;
 	GLuint lightsBuffer    = 0;
-	GLuint bvhNodeBuffer   = 0;
-	GLuint bvhAabbBuffer   = 0;
-	GLuint bvhRangeBuffer  = 0;
+	GLuint bvhBuffer       = 0;
 	Shader texture_shader, compute_shader;
 	GLuint compute_texture;
 	void LoadShaders();
@@ -42,7 +40,6 @@ private:
 	void SendUniforms()const;
 	std::vector<glm::vec4> Padded(const std::vector<glm::vec3>& s)const;
 	std::vector<glm::ivec4> Padded(const std::vector<glm::ivec3>& s)const;
-	std::vector<glm::mat2x4> Padded(const std::vector<AABB>& s)const;
 	std::vector<glm::mat3x4> Padded(const std::vector<glm::mat3>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Triangle>& s)const;
 	std::vector<uint32_t> Padded(const std::vector<Material>& s)const;

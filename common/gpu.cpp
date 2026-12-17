@@ -46,9 +46,7 @@ GPU::GPU(){
 		glGenBuffers(1, &materialsBuffer);
 		glGenBuffers(1, &texturesBuffer);
 		glGenBuffers(1, &lightsBuffer);
-		glGenBuffers(1, &bvhNodeBuffer);
-		glGenBuffers(1, &bvhAabbBuffer);
-		glGenBuffers(1, &bvhRangeBuffer);
+		glGenBuffers(1, &bvhBuffer);
 	}
 	std::clog << "sizeof(Triangle) = " << sizeof(Triangle) << std::endl;
 	std::clog << "sizeof(glm::mat3) = " << sizeof(glm::mat3) << std::endl;
@@ -111,8 +109,9 @@ void GPU::RebuildBVH() {
 #ifndef NDEBUG
 	if (!BVHNode::glob_triangles.empty()) {
 		int max_depth = 0;
-		const int v = BVHNode::Verify(1, 1, max_depth);
+		const int v = BVHNode::Verify(0, 0, max_depth);
 		assert(v + 1 == (int)BVHNode::glob_bvh_nodes.size());
+		assert(max_depth <= 31);
 	}
 #endif
 }
@@ -128,9 +127,7 @@ void GPU::SendStorageBuffers() const {
 	{
 		const std::vector<Triangle>& triangles = BVHNode::glob_triangles;
 		const std::vector<Material>& materials = Material::glob_materials;
-		const std::vector<glm::ivec3>& nodes = BVHNode::glob_bvh_nodes;
-		const std::vector<AABB>& aabbs = BVHNode::glob_bvh_aabbs;
-		const std::vector<glm::ivec2>& ranges = BVHNode::glob_tri_ranges;
+		const std::vector<BVHNodeData>& bvh_nodes = BVHNode::glob_bvh_nodes;
 
 		const GLenum dynamic_usage = GL_STREAM_DRAW;
 
@@ -146,26 +143,13 @@ void GPU::SendStorageBuffers() const {
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, lightsBuffer); gl_check_error();
 		glBufferData(GL_SHADER_STORAGE_BUFFER, 4U * padded_lights.size(), padded_lights.data(), dynamic_usage); gl_check_error();
 
-		const auto padded_nodes = Padded(nodes);
-		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhNodeBuffer); gl_check_error();
-		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(glm::ivec4) * padded_nodes.size(), padded_nodes.data(), dynamic_usage); gl_check_error();
-
-		const auto padded_aabbs = Padded(aabbs);
-		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhAabbBuffer); gl_check_error();
-		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(glm::mat2x4) * padded_aabbs.size(), padded_aabbs.data(), dynamic_usage); gl_check_error();
-
-		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhRangeBuffer); gl_check_error();
-		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(glm::ivec2) * ranges.size(), ranges.data(), dynamic_usage); gl_check_error();
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhBuffer); gl_check_error();
+		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(BVHNodeData) * bvh_nodes.size(), bvh_nodes.data(), dynamic_usage); gl_check_error();
 	}
-	// 1st buffer : materials
-
-	// 2nd buffer : vertices
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, trianglesBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, materialsBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, lightsBuffer); gl_check_error();
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, bvhNodeBuffer); gl_check_error();
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, bvhAabbBuffer); gl_check_error();
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, bvhRangeBuffer); gl_check_error();
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, bvhBuffer); gl_check_error();
 }
 
 void GPU::SendUniforms()const {
@@ -201,12 +185,6 @@ std::vector<glm::ivec4> GPU::Padded(const std::vector<glm::ivec3>&s)const {
 	std::vector<glm::ivec4>ret;
 	ret.reserve(s.size());
 	for (const auto& v : s)ret.emplace_back(v, 0);
-	return ret;
-}
-std::vector<glm::mat2x4> GPU::Padded(const std::vector<AABB>&s)const {
-	std::vector<glm::mat2x4>ret;
-	ret.reserve(s.size());
-	for (const auto& aabb : s)ret.emplace_back(glm::vec4(aabb.GetMn(), 0.0f), glm::vec4(aabb.GetMx(), 0.0f));
 	return ret;
 }
 std::vector<glm::mat3x4> GPU::Padded(const std::vector<glm::mat3>&s)const {

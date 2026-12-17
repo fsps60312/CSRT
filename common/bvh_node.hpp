@@ -10,12 +10,20 @@
 #include<cfloat>
 #include<cassert>
 
+// Compact 32-byte BVH node matching GLSL std430 layout directly (zero CPU repacking).
+// Sibling pairs (2k, 2k+1) occupy a single 64-byte GPU cache line.
+struct alignas(16) BVHNodeData {
+	glm::vec3 mn = glm::vec3(FLT_MAX);
+	int left_first = -1; // internal (count == 0): left child index (right is left_first + 1); leaf (count > 0): first triangle index
+	glm::vec3 mx = glm::vec3(-FLT_MAX);
+	int count = 0;       // 0 = internal node; > 0 = leaf triangle count
+};
+static_assert(sizeof(BVHNodeData) == 32, "BVHNodeData must be 32 bytes for std430 alignment");
+
 class BVHNode {
 public:
 #pragma region buffer
-	static std::vector<glm::ivec3>glob_bvh_nodes;
-	static std::vector<AABB>glob_bvh_aabbs;
-	static std::vector<glm::ivec2>glob_tri_ranges;
+	static std::vector<BVHNodeData>glob_bvh_nodes;
 	static std::vector<Triangle>glob_triangles;
 #pragma endregion
 private:

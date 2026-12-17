@@ -2,9 +2,7 @@
 #include<thread>
 
 std::atomic<int> BVHNode::node_count(0);
-std::vector<glm::ivec3>BVHNode::glob_bvh_nodes;
-std::vector<AABB>BVHNode::glob_bvh_aabbs;
-std::vector<glm::ivec2>BVHNode::glob_tri_ranges;
+std::vector<BVHNodeData>BVHNode::glob_bvh_nodes;
 std::vector<Triangle>BVHNode::glob_triangles;
 
 namespace {
@@ -28,26 +26,20 @@ namespace {
 
 void BVHNode::ClearVectors() {
 	glob_bvh_nodes.clear();
-	glob_bvh_aabbs.clear();
-	glob_tri_ranges.clear();
 	glob_triangles.clear();
 }
 
 int BVHNode::Verify(const int id, const int depth, int& max_depth) {
 	max_depth = std::max(max_depth, depth);
-	const int l_id = glob_bvh_nodes[id].x;
-	const int r_id = glob_bvh_nodes[id].y;
-	if (l_id == -1 && r_id == -1) {
+	const BVHNodeData& node = glob_bvh_nodes[id];
+	if (node.count > 0) {
+		assert(node.left_first >= 0 && node.left_first + node.count <= (int)glob_triangles.size());
 		return 1;
 	}
-	assert(l_id != -1 && r_id != -1);
-	assert((l_id ^ 1) == r_id);
-	assert(glob_bvh_nodes[l_id].z == id);
-	assert(glob_bvh_nodes[r_id].z == id);
-	assert(glob_tri_ranges[l_id].x == glob_tri_ranges[id].x);
-	assert(glob_tri_ranges[l_id].y + 1 == glob_tri_ranges[r_id].x);
-	assert(glob_tri_ranges[r_id].y == glob_tri_ranges[id].y);
-	return 1 + Verify(l_id, depth + 1, max_depth) + Verify(r_id, depth + 1, max_depth);
+	assert(node.count == 0);
+	assert((node.left_first & 1) == 0);
+	assert(node.left_first + 1 < (int)glob_bvh_nodes.size());
+	return 1 + Verify(node.left_first, depth + 1, max_depth) + Verify(node.left_first + 1, depth + 1, max_depth);
 }
 
 void BVHNode::BuildRange(
@@ -60,22 +52,27 @@ void BVHNode::BuildRange(
 	const std::vector<glm::vec3>& tri_centroids) {
 
 	assert(0 <= l && l <= r && r < (int)glob_triangles.size());
-	glob_tri_ranges[id] = glm::ivec2(l, r);
 
 	// Compute node AABB and centroid bounds in a single pass
-	AABB node_aabb;
+	glm::vec3 b_mn(FLT_MAX), b_mx(-FLT_MAX);
 	glm::vec3 c_mn(FLT_MAX), c_mx(-FLT_MAX);
 	for (int i = l; i <= r; i++) {
 		const int tid = tri_ids[i];
-		node_aabb.AddAABB(tri_aabbs[tid]);
+		b_mn = glm::min(b_mn, tri_aabbs[tid].GetMn());
+		b_mx = glm::max(b_mx, tri_aabbs[tid].GetMx());
 		const glm::vec3& c = tri_centroids[tid];
 		c_mn = glm::min(c_mn, c);
 		c_mx = glm::max(c_mx, c);
 	}
-	glob_bvh_aabbs[id] = node_aabb;
+
+	BVHNodeData& node = glob_bvh_nodes[id];
+	node.mn = b_mn;
+	node.mx = b_mx;
 
 	const int count = r - l + 1;
 	if (count <= 2 || depth >= 31) {
+		node.left_first = l;
+		node.count = count;
 		return;
 	}
 
@@ -154,16 +151,14 @@ void BVHNode::BuildRange(
 		}
 	}
 
-	// Lock-free allocation from pre-sized flat arrays (always even/odd sibling pair)
+	// Lock-free allocation from pre-sized flat array: even/odd sibling pair (64-byte cache-line aligned)
 	const int lch_id = node_count.fetch_add(2, std::memory_order_relaxed);
-	const int rch_id = lch_id ^ 1;
+	const int rch_id = lch_id + 1;
 	assert((lch_id & 1) == 0);
 	assert(rch_id < (int)glob_bvh_nodes.size());
 
-	glob_bvh_nodes[lch_id] = glm::ivec3(-1, -1, id);
-	glob_bvh_nodes[rch_id] = glm::ivec3(-1, -1, id);
-	glob_bvh_nodes[id].x = lch_id;
-	glob_bvh_nodes[id].y = rch_id;
+	node.left_first = lch_id;
+	node.count = 0;
 
 	if (count > 8192) {
 		std::thread l_thread([lch_id, l, mid, depth, &tri_ids, &tri_aabbs, &tri_centroids]() {
@@ -180,17 +175,14 @@ void BVHNode::BuildRange(
 void BVHNode::Build() {
 	const int n = (int)glob_triangles.size();
 	if (n == 0) {
-		glob_bvh_nodes.assign(2, glm::ivec3(-1));
-		glob_bvh_aabbs.assign(2, AABB());
-		glob_tri_ranges.assign(2, glm::ivec2(0, -1));
+		glob_bvh_nodes.assign(2, BVHNodeData());
 		return;
 	}
 
-	// A binary tree with n leaves has at most 2n - 1 nodes (+1 dummy slot at index 0 -> 2n)
+	// Index 0 = root, index 1 = unused padding so sibling pairs (2,3), (4,5), ... are 64-byte aligned.
+	// A binary tree with n leaves has at most 2n - 1 nodes (+1 padding slot -> 2n).
 	const int max_nodes = std::max(2, 2 * n);
-	glob_bvh_nodes.assign(max_nodes, glm::ivec3(-1));
-	glob_bvh_aabbs.resize(max_nodes);
-	glob_tri_ranges.assign(max_nodes, glm::ivec2(-1));
+	glob_bvh_nodes.resize(max_nodes);
 	node_count.store(2, std::memory_order_relaxed);
 
 	// Reuse scratch buffers across frames to avoid repeated heap allocations
@@ -210,12 +202,10 @@ void BVHNode::Build() {
 		tri_centroids[i] = 0.5f * (box.GetMn() + box.GetMx());
 	}
 
-	BuildRange(1, 0, n - 1, 0, tri_ids, tri_aabbs, tri_centroids);
+	BuildRange(0, 0, n - 1, 0, tri_ids, tri_aabbs, tri_centroids);
 
 	const int used_nodes = node_count.load(std::memory_order_relaxed);
 	glob_bvh_nodes.resize(used_nodes);
-	glob_bvh_aabbs.resize(used_nodes);
-	glob_tri_ranges.resize(used_nodes);
 
 	sorted_triangles.clear();
 	sorted_triangles.reserve(n);
