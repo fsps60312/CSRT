@@ -1971,6 +1971,7 @@ void main() {
 const FS_SRC = `#version 300 es
 precision highp float;
 precision highp int;
+precision highp sampler2D;
 
 // Data textures (width = 1024, indexed with bit-shifts: x = idx & 1023, y = idx >> 10)
 uniform sampler2D u_bvh;        // 2 texels/node: [mn.xyz, left_first], [mx.xyz, count]
@@ -1990,7 +1991,8 @@ uniform vec4  u_lights[8];
 
 out vec4 fragColor;
 
-const float FLT_MAX = 3.402823466e+38;
+const float MISS_T = 1e30;
+const float MISS_T_THRESH = 1e29;
 
 struct Ray {
   int pre_obj, obj;
@@ -2047,9 +2049,9 @@ void TriangleIntersect(inout Ray r, int obj_id) {
 
 vec3 SafeInvDir(vec3 dir) {
   return vec3(
-    abs(dir.x) < 1e-12 ? (dir.x >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.x,
-    abs(dir.y) < 1e-12 ? (dir.y >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.y,
-    abs(dir.z) < 1e-12 ? (dir.z >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.z
+    abs(dir.x) < 1e-8 ? (dir.x >= 0.0 ? 1e8 : -1e8) : 1.0 / dir.x,
+    abs(dir.y) < 1e-8 ? (dir.y >= 0.0 ? 1e8 : -1e8) : 1.0 / dir.y,
+    abs(dir.z) < 1e-8 ? (dir.z >= 0.0 ? 1e8 : -1e8) : 1.0 / dir.z
   );
 }
 
@@ -2060,13 +2062,13 @@ float AABBIntersect(vec3 ray_pos, vec3 inv_dir, float max_t, vec3 aabb_min, vec3
   vec3 mx = max(v1, v2);
   float mn_v = max(max(mn.x, mn.y), max(mn.z, 0.0));
   float mx_v = min(min(mx.x, mx.y), min(mx.z, max_t));
-  return mn_v <= mx_v ? mn_v : FLT_MAX;
+  return mn_v <= mx_v ? mn_v : MISS_T;
 }
 
 void BVHIntersect(inout Ray r) {
   vec3 inv_dir = SafeInvDir(r.dir);
   BVHNode node = fetchBVH(0);
-  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return;
+  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) >= MISS_T_THRESH) return;
 
   int stack[32];
   float stack_t[32];
@@ -2084,8 +2086,8 @@ void BVHIntersect(inout Ray r) {
       BVHNode right_node = fetchBVH(left_id + 1);
       float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
       float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
-      bool hit_x = (tx != FLT_MAX);
-      bool hit_y = (ty != FLT_MAX);
+      bool hit_x = (tx < MISS_T_THRESH);
+      bool hit_y = (ty < MISS_T_THRESH);
       if (hit_x && hit_y) {
         if (tx <= ty) {
           stack[sp] = left_id + 1; stack_t[sp] = ty; sp++;
@@ -2119,7 +2121,7 @@ void BVHIntersect(inout Ray r) {
 bool HitTest(Ray r) {
   vec3 inv_dir = SafeInvDir(r.dir);
   BVHNode node = fetchBVH(0);
-  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return false;
+  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) >= MISS_T_THRESH) return false;
 
   int stack[32];
   int sp = 0;
@@ -2138,8 +2140,8 @@ bool HitTest(Ray r) {
       BVHNode right_node = fetchBVH(left_id + 1);
       float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
       float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
-      bool hit_x = (tx != FLT_MAX);
-      bool hit_y = (ty != FLT_MAX);
+      bool hit_x = (tx < MISS_T_THRESH);
+      bool hit_y = (ty < MISS_T_THRESH);
       if (hit_x && hit_y) {
         if (tx <= ty) {
           stack[sp++] = left_id + 1;
@@ -2163,7 +2165,7 @@ bool HitTest(Ray r) {
 }
 
 void Intersect(inout Ray r) {
-  r.t = FLT_MAX;
+  r.t = MISS_T;
   r.pre_obj = r.obj;
   r.obj = -1;
   BVHIntersect(r);
@@ -2211,7 +2213,7 @@ vec3 PhongLighting(Ray ray, vec4 attr0, vec4 attr1, vec4 m0, vec4 m1, vec4 m2) {
     vec3 contrib = (diffuse_color * diffuse_factor + specular_color * specular_factor) * attenuation;
     if (max(contrib.r, max(contrib.g, contrib.b)) < 0.01) continue;
 
-    Ray ray_light = Ray(-1, ray.obj, dist, 0.0, ray.pos + 1e-5 * light_dir, light_dir, vec3(0.0), vec2(0.0));
+    Ray ray_light = Ray(-1, ray.obj, max(dist - 1e-3, 0.0), 0.0, ray.pos + 1e-3 * light_dir, light_dir, vec3(0.0), vec2(0.0));
     if (!HitTest(ray_light)) {
       ret += contrib;
     }
@@ -2235,7 +2237,7 @@ vec3 RayTracing(Ray r) {
     float alpha = m0.w;
     rgb += PhongLighting(r, attr0, attr1, m0, m1, m2) * r.i * alpha;
     r.i *= (1.0 - alpha);
-    r.pos += 1e-5 * r.dir;
+    r.pos += 1e-3 * r.dir;
   }
   return rgb;
 }
@@ -2249,7 +2251,7 @@ void main() {
   float y = -(pixel_coords.y - u_dims.y * 0.5);
 
   vec3 dir = normalize(center + x * dx + y * dy - u_eye);
-  Ray ray_start = Ray(-1, -1, FLT_MAX, 1.0, u_eye, dir, vec3(0.0), vec2(0.0));
+  Ray ray_start = Ray(-1, -1, MISS_T, 1.0, u_eye, dir, vec3(0.0), vec2(0.0));
   fragColor = vec4(RayTracing(ray_start), 1.0);
 }`;
 
