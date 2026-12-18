@@ -22,9 +22,9 @@ html, body {
 <!-- BLOGSPOT SNIPPET START (Copy everything between START and END into Blogspot HTML view) -->
 <div id="csrt-root" style="width:100%;max-width:960px;margin:0 auto;background:#11151d;border:1px solid #2a3140;border-radius:10px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6edf3;">
   <style>
-    #csrt-root * { box-sizing: border-box; }
-    #csrt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: none; }
-    #csrt-canvas { width: 100%; height: 100%; display: block; }
+    #csrt-root * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    #csrt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #csrt-canvas { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     #csrt-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(8,10,16,0.58); color: #fff; text-align: center; pointer-events: none; transition: opacity 0.2s; padding: 16px; }
     #csrt-overlay.hidden { opacity: 0; }
     #csrt-overlay .csrt-title { font-size: 20px; font-weight: 700; margin-bottom: 6px; letter-spacing: 0.3px; }
