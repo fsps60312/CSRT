@@ -353,20 +353,21 @@ vec3 PhongLighting(in Ray ray, in TriangleAttr attr){
 		const float dist = sqrt(dist_sq);
 		const vec3 light_dir = to_light / dist;
 
+		// Compute Blinn-Phong contribution before tracing the shadow ray so we can
+		// skip HitTest entirely when the light's maximum contribution is negligible (< 1%).
+		const vec3  h = normalize(-ray.dir + light_dir);
+		const float diffuse_factor  = min(n_dot_to_light / dist, 1.0f);
+		const float specular_factor = pow(clamp(dot(ray.n, h), 0.0f, 1.0f), ks_exp);
+		const float attenuation = light_power / dist_sq;
+		const vec3  contrib = (diffuse_color * diffuse_factor + specular_color * specular_factor) * attenuation;
+		if (max(contrib.r, max(contrib.g, contrib.b)) < 0.01f) continue;
+
 		// Cast shadow ray from hit point (nudged by 1e-5 along light_dir to avoid self-shadowing)
 		// up to distance `dist`.
 		Ray ray_light = Ray(-1, ray.obj, dist, 0.0f, ray.pos + 1e-5f * light_dir, light_dir, vec3(0.0f),vec2(0.0f));
 
 		if(!HitTest(ray_light)){
-			// Blinn-Phong half-vector between view direction (-ray.dir) and light direction
-			vec3  h   = normalize(-ray.dir + light_dir);
-
-			float diffuse_factor  = min(n_dot_to_light / dist, 1.0f);
-			float specular_factor = pow(clamp(dot(ray.n, h), 0.0f, 1.0f), ks_exp);
-
-			// Inverse-square distance attenuation
-			const float attenuation = light_power / dist_sq;
-			ret += (diffuse_color * diffuse_factor + specular_color * specular_factor) * attenuation;
+			ret += contrib;
 		}
 	}
 	return ret;

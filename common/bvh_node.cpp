@@ -70,7 +70,7 @@ void BVHNode::BuildRange(
 	node.mx = b_mx;
 
 	const int count = r - l + 1;
-	if (count <= 2 || depth >= 31) {
+	if (count <= 4 || depth >= 31) {
 		node.left_first = l;
 		node.count = count;
 		return;
@@ -134,6 +134,14 @@ void BVHNode::BuildRange(
 				}
 			}
 		}
+	}
+
+	// If splitting isn't cheaper than keeping a small leaf, stop early
+	const float parent_area = SurfaceArea(b_mn, b_mx);
+	if (count <= 8 && (best_axis == -1 || best_cost >= float(count) * parent_area)) {
+		node.left_first = l;
+		node.count = count;
+		return;
 	}
 
 	int mid = (l + r) / 2;
