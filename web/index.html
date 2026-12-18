@@ -1,0 +1,2463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CSRT — Real-Time WebGL2 Ray Tracing Mining Pod</title>
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #0d1016;
+  color: #e6edf3;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+}
+</style>
+</head>
+<body>
+<!-- BLOGSPOT SNIPPET START (Copy everything between START and END into Blogspot HTML view) -->
+<div id="csrt-root" style="width:100%;max-width:960px;margin:0 auto;background:#11151d;border:1px solid #2a3140;border-radius:10px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6edf3;">
+  <style>
+    #csrt-root * { box-sizing: border-box; }
+    #csrt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: none; }
+    #csrt-canvas { width: 100%; height: 100%; display: block; }
+    #csrt-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(8,10,16,0.58); color: #fff; text-align: center; pointer-events: none; transition: opacity 0.2s; padding: 16px; }
+    #csrt-overlay.hidden { opacity: 0; }
+    #csrt-overlay .csrt-title { font-size: 20px; font-weight: 700; margin-bottom: 6px; letter-spacing: 0.3px; }
+    #csrt-overlay .csrt-sub { font-size: 13px; color: #c8d2e2; }
+    #csrt-hud { position: absolute; top: 8px; left: 10px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: rgba(10,13,20,0.68); color: #9be9a8; padding: 4px 8px; border-radius: 5px; pointer-events: none; user-select: none; }
+    #csrt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #161b26; border-top: 1px solid #262e3d; font-size: 12px; color: #b8c2d4; }
+    #csrt-bar .csrt-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #csrt-bar kbd { background: #242c3d; border: 1px solid #39445c; border-radius: 4px; padding: 1px 5px; font-size: 11px; color: #eef3fb; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    #csrt-bar .csrt-actions { display: flex; gap: 6px; align-items: center; }
+    #csrt-bar select, #csrt-bar button { background: #232b3b; color: #e6edf3; border: 1px solid #39445c; border-radius: 5px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+    #csrt-bar button:hover, #csrt-bar select:hover { background: #2e3950; }
+    #csrt-error { display: none; padding: 14px; background: #3b151a; color: #ffd0d6; font-size: 13px; }
+  </style>
+  <div id="csrt-stage" tabindex="0" title="Click to focus and control the pod">
+    <canvas id="csrt-canvas"></canvas>
+    <div id="csrt-hud">Initializing WebGL2...</div>
+    <div id="csrt-overlay">
+      <div class="csrt-title">Click to Play — CSRT Ray-Traced Mining Pod</div>
+      <div class="csrt-sub">W: Fly &middot; A / D: Drive, Tilt &amp; Dig &middot; S: Brake / Dig Down</div>
+    </div>
+  </div>
+  <div id="csrt-error"></div>
+  <div id="csrt-bar">
+    <div class="csrt-controls">
+      <span><kbd>W</kbd> Fly</span>
+      <span><kbd>A</kbd><kbd>D</kbd> Drive / Tilt / Dig</span>
+      <span><kbd>S</kbd> Brake / Dig Down</span>
+      <span><kbd>T</kbd><kbd>G</kbd><kbd>F</kbd><kbd>H</kbd><kbd>R</kbd><kbd>Y</kbd> Camera</span>
+    </div>
+    <div class="csrt-actions">
+      <label for="csrt-scale">Scale:</label>
+      <select id="csrt-scale">
+        <option value="0.35">35% (Fastest)</option>
+        <option value="0.5" selected>50% (Balanced)</option>
+        <option value="0.75">75% (Sharp)</option>
+        <option value="1.0">100% (Native)</option>
+      </select>
+      <button id="csrt-reset" type="button">Reset</button>
+      <button id="csrt-fs" type="button">Fullscreen</button>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+"use strict";
+
+// ============================================================================
+// Embedded Assets (Copper.png, Soil.png, GasStation.obj)
+// ============================================================================
+const ASSET_COPPER_PNG = "data:image/png;base64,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";
+const ASSET_SOIL_PNG   = "data:image/png;base64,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";
+const ASSET_GAS_VERTS  = [-10.2288,-0.1408,-0.9463,-10.2288,-0.1408,2.6625,-11.0568,-0.1408,2.6625,-11.0568,-0.1408,-0.9463,-10.2288,6.6504,-0.9463,-10.2288,6.6504,2.6625,-11.0568,6.6504,2.6625,-11.0568,6.6504,-0.9463,-11.0568,4.69,-0.457,-11.0568,5.8516,-0.457,-11.0568,4.69,2.1732,-11.0568,5.8516,2.1732,-10.8122,4.69,-0.457,-10.8122,4.69,2.1732,-10.8122,5.8516,-0.457,-10.8122,5.8516,2.1732,1.994,-0.1082,11.8712,1.994,-0.1082,13.8712,-1.994,-0.1082,13.8712,-1.994,-0.1082,11.8712,1.994,0.4491,11.8712,1.994,0.4491,13.8712,-1.994,0.4491,13.8712,-1.994,0.4491,11.8712,-2.6141,-0.1082,12.2949,-2.6141,0.4491,12.2949,-2.6141,-0.1082,13.4474,-2.6141,0.4491,13.4474,2.7325,-0.1082,12.2554,2.7325,0.4491,12.2554,2.7325,-0.1082,13.4869,2.7325,0.4491,13.4869,0.3595,0.4146,12.0645,0.3595,0.4146,13.6353,-0.3595,0.4146,13.6353,-0.3595,0.4146,12.0645,0.3595,2.6668,12.0645,0.3595,2.6668,13.6353,-0.3595,2.6668,13.6353,-0.3595,2.6668,12.0645,0.3595,3.0639,12.2886,-0.3595,3.0639,12.2886,-0.3595,3.0639,13.4111,0.3595,3.0639,13.4111,0.2486,3.4006,12.6436,0.2486,3.4006,13.0562,-0.2486,3.4006,13.0562,-0.2486,3.4006,12.6436,0.2486,7.278,12.6436,-0.2486,7.278,12.6436,-0.2486,7.278,13.0562,0.2486,7.278,13.0562,0.708,7.7308,12.2625,0.708,7.7308,13.4373,-0.708,7.7308,13.4373,-0.708,7.7308,12.2625,-0.3595,1.9081,13.7428,-0.3595,2.6588,13.7428,0.3595,1.9081,13.7428,0.3595,2.6588,13.7428,-0.3595,1.9496,13.8778,0.3595,1.9496,13.8778,-0.3595,2.6173,14.2209,0.3595,2.6173,14.2209,4.0706,7.4603,-3.8357,4.0706,7.4603,14.3971,-4.0706,7.4603,14.3971,-4.0706,7.4603,-3.8357,4.0707,8.3561,-3.8357,4.0706,8.3561,14.3971,-4.0706,8.3561,14.3971,-4.0706,8.3561,-3.8357,1.994,-0.1082,7.0479,1.994,-0.1082,9.0479,-1.994,-0.1082,9.0479,-1.994,-0.1082,7.0479,1.994,0.4491,7.0479,1.994,0.4491,9.0479,-1.994,0.4491,9.0479,-1.994,0.4491,7.0479,-2.6141,-0.1082,7.4716,-2.6141,0.4491,7.4716,-2.6141,-0.1082,8.6242,-2.6141,0.4491,8.6242,2.7325,-0.1082,7.4321,2.7325,0.4491,7.4321,2.7325,-0.1082,8.6636,2.7325,0.4491,8.6636,0.3595,0.4146,7.2412,0.3595,0.4146,8.812,-0.3595,0.4146,8.812,-0.3595,0.4146,7.2412,0.3595,2.6668,7.2412,0.3595,2.6668,8.812,-0.3595,2.6668,8.812,-0.3595,2.6668,7.2412,0.3595,3.0639,7.4654,-0.3595,3.0639,7.4654,-0.3595,3.0639,8.5878,0.3595,3.0639,8.5878,0.2486,3.4006,7.8203,0.2486,3.4006,8.2329,-0.2486,3.4006,8.2329,-0.2486,3.4006,7.8203,0.2486,7.278,7.8203,-0.2486,7.278,7.8203,-0.2486,7.278,8.2329,0.2486,7.278,8.2329,0.708,7.7308,7.4392,0.708,7.7308,8.614,-0.708,7.7308,8.614,-0.708,7.7308,7.4392,-0.3595,1.9081,8.9195,-0.3595,2.6588,8.9195,0.3595,1.9081,8.9195,0.3595,2.6588,8.9195,-0.3595,1.9496,9.0545,0.3595,1.9496,9.0545,-0.3595,2.6173,9.3976,0.3595,2.6173,9.3976,7.338,0.0971,-3.8085,7.338,0.0971,14.2352,-12.7756,0.0971,14.2352,-12.7756,0.0971,-3.8085,4.0706,0.0193,-3.8357,4.0706,0.0193,3.8357,-4.0706,0.0193,3.8357,-4.0706,0.0193,-3.8357,4.0707,7.6815,-3.8357,4.0706,7.6815,3.8357,-4.0706,7.6815,3.8357,-4.0706,7.6815,-3.8357,-4.0706,5.6035,3.0489,-4.0706,5.6035,-3.0489,-4.0706,2.0972,-3.0489,-4.0706,2.0972,3.0489,-3.7584,2.0972,-3.0489,-3.7584,2.0972,3.0489,-3.7584,5.6035,3.0489,-3.7584,5.6035,-3.0489,-0.4891,4.1829,3.8357,-2.4401,4.1829,3.8357,-2.4401,0.0669,3.8357,-0.4891,0.0669,3.8357,-2.4401,0.0669,3.5323,-0.5467,0.0669,3.5323,-0.5467,4.1829,3.5323,-2.4401,4.1829,3.5323,3.2054,1.5192,3.8357,1.5112,1.5427,3.8357,1.5112,4.0742,3.8357,3.2054,4.0105,3.8357,3.2054,1.5192,3.5404,3.2054,4.0105,3.5404,1.5112,4.0742,3.5404,1.5112,1.5427,3.5404];
+const ASSET_GAS_FACES  = [17,19,16,23,21,20,21,18,17,16,23,20,19,25,23,18,27,26,22,25,27,18,24,19,27,24,26,20,28,16,17,31,21,20,31,29,17,28,30,29,30,28,35,33,34,51,52,53,51,54,50,49,54,55,49,52,48,55,53,52,72,74,75,79,77,76,77,74,73,72,79,76,79,80,81,74,83,82,78,81,83,74,80,75,83,80,82,76,84,72,73,87,77,76,87,85,73,84,86,85,86,84,91,89,90,104,109,107,107,110,106,106,111,105,105,108,104,108,110,109,17,18,19,23,22,21,21,22,18,16,19,23,19,24,25,18,22,27,22,23,25,18,26,24,27,25,24,20,29,28,17,30,31,20,21,31,17,16,28,29,31,30,35,32,33,51,48,52,51,53,54,49,50,54,49,55,52,55,54,53,72,73,74,79,78,77,77,78,74,72,75,79,79,75,80,74,78,83,78,79,81,74,82,80,83,81,80,76,85,84,73,86,87,76,77,87,73,72,84,85,87,86,91,88,89,104,108,109,107,109,110,106,110,111,105,111,108,108,111,110,36,33,32,38,35,34,35,36,32,39,40,36,38,41,39,38,43,42,36,43,37,40,45,43,43,46,42,42,47,41,41,44,40,38,56,57,37,58,33,37,57,59,33,56,34,56,61,60,59,62,63,59,61,58,57,60,62,63,60,61,92,89,88,94,91,90,91,92,88,92,97,96,94,97,95,94,99,98,92,99,93,96,101,99,98,101,102,98,103,97,97,100,96,94,112,113,93,114,89,94,115,93,89,112,90,112,117,116,115,118,119,115,117,114,113,116,118,119,116,117,36,37,33,38,39,35,35,39,36,39,41,40,38,42,41,38,37,43,36,40,43,40,44,45,43,45,46,42,46,47,41,47,44,38,34,56,37,59,58,37,38,57,33,58,56,56,58,61,59,57,62,59,63,61,57,56,60,63,62,60,92,93,89,94,95,91,91,95,92,92,95,97,94,98,97,94,93,99,92,96,99,96,100,101,98,99,101,98,102,103,97,103,100,94,90,112,93,115,114,94,113,115,89,114,112,112,114,117,115,113,118,115,119,117,113,112,116,119,118,116,47,48,44,46,49,47,45,50,46,44,51,45,103,104,100,102,105,103,101,106,102,100,107,101,47,49,48,46,50,49,45,51,50,44,48,51,103,105,104,102,106,105,101,107,106,100,104,107,0,2,3,4,6,5,4,1,0,5,2,1,0,7,4,7,8,9,6,10,2,7,11,6,2,8,3,10,12,8,11,14,15,11,13,10,9,12,14,0,1,2,4,7,6,4,5,1,5,6,2,0,3,7,7,3,8,6,11,10,7,9,11,2,10,8,10,13,12,11,9,14,11,15,13,9,8,12,15,12,13,15,14,12,64,66,67,68,70,69,68,65,64,69,66,65,66,71,67,64,71,68,125,127,124,128,130,129,128,125,124,124,131,128,131,132,130,127,133,131,130,135,126,126,134,127,135,136,134,132,137,135,134,139,133,133,138,132,130,140,129,126,141,130,126,143,142,142,145,144,143,146,145,142,147,141,141,146,140,143,148,149,140,149,150,129,150,151,125,151,148,151,152,148,150,153,151,149,154,150,148,155,149,64,65,66,68,71,70,68,69,65,69,70,66,66,70,71,64,67,71,125,126,127,128,131,130,128,129,125,124,127,131,131,133,132,127,134,133,130,132,135,126,135,134,135,137,136,132,138,137,134,136,139,133,139,138,130,141,140,126,142,141,126,125,143,142,143,145,143,140,146,142,144,147,141,147,146,143,125,148,140,143,149,129,140,150,125,129,151,151,153,152,150,154,153,149,155,154,148,152,155,138,136,137,153,155,152,138,139,136,153,154,155,145,147,144,145,146,147,120,122,121,120,123,122];
+
+// ============================================================================
+// Constants
+// ============================================================================
+const PI = Math.PI;
+const FLT_MAX = 3.402823466e+38;
+const CONST = {
+  gravity: 9.8,
+  block_width: 6.0,
+  block_height: 6.0,
+  block_depth: 5.0
+};
+
+// ============================================================================
+// 3D Vector & Column-Major 4x4 Matrix Math (matching GLM / common/matrix_d)
+// ============================================================================
+function v3(x = 0, y = 0, z = 0) { return [x, y, z]; }
+function v3Add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function v3Sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function v3Scale(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+function v3Dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function v3Cross(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
+}
+function v3Len(a) { return Math.hypot(a[0], a[1], a[2]); }
+function v3Dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+function v3Norm(a) {
+  const l = Math.hypot(a[0], a[1], a[2]);
+  return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
+}
+function clamp(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x); }
+function fmod(x, y) { return x - Math.trunc(x / y) * y; }
+
+function mat4Identity() {
+  return new Float64Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+}
+function mat4Mul(a, b) {
+  const out = new Float64Array(16);
+  for (let c = 0; c < 4; c++) {
+    const b0 = b[c*4], b1 = b[c*4+1], b2 = b[c*4+2], b3 = b[c*4+3];
+    out[c*4]   = a[0]*b0 + a[4]*b1 + a[8]*b2  + a[12]*b3;
+    out[c*4+1] = a[1]*b0 + a[5]*b1 + a[9]*b2  + a[13]*b3;
+    out[c*4+2] = a[2]*b0 + a[6]*b1 + a[10]*b2 + a[14]*b3;
+    out[c*4+3] = a[3]*b0 + a[7]*b1 + a[11]*b2 + a[15]*b3;
+  }
+  return out;
+}
+function mat4Translate(o) {
+  return new Float64Array([1,0,0,0, 0,1,0,0, 0,0,1,0, o[0],o[1],o[2],1]);
+}
+function mat4Scale(s) {
+  return new Float64Array([s[0],0,0,0, 0,s[1],0,0, 0,0,s[2],0, 0,0,0,1]);
+}
+function mat4Rotate(axis, theta) {
+  const c = Math.cos(theta), s = Math.sin(theta), t = 1 - c;
+  const x = axis[0], y = axis[1], z = axis[2];
+  return new Float64Array([
+    c + t*x*x,     t*y*x + s*z, t*z*x - s*y, 0,
+    t*x*y - s*z,   c + t*y*y,   t*z*y + s*x, 0,
+    t*x*z + s*y,   t*y*z - s*x, c + t*z*z,   0,
+    0,             0,           0,           1
+  ]);
+}
+function mat4MulPoint(m, v) {
+  return [
+    m[0]*v[0] + m[4]*v[1] + m[8]*v[2]  + m[12],
+    m[1]*v[0] + m[5]*v[1] + m[9]*v[2]  + m[13],
+    m[2]*v[0] + m[6]*v[1] + m[10]*v[2] + m[14]
+  ];
+}
+function mat4Inverse(m) {
+  const out = new Float64Array(16);
+  const a00=m[0],a01=m[1],a02=m[2],a03=m[3],a10=m[4],a11=m[5],a12=m[6],a13=m[7];
+  const a20=m[8],a21=m[9],a22=m[10],a23=m[11],a30=m[12],a31=m[13],a32=m[14],a33=m[15];
+  const b00=a00*a11-a01*a10, b01=a00*a12-a02*a10, b02=a00*a13-a03*a10;
+  const b03=a01*a12-a02*a11, b04=a01*a13-a03*a11, b05=a02*a13-a03*a12;
+  const b06=a20*a31-a21*a30, b07=a20*a32-a22*a30, b08=a20*a33-a23*a30;
+  const b09=a21*a32-a22*a31, b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
+  let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+  if (!det) return mat4Identity();
+  det = 1.0 / det;
+  out[0]  = (a11*b11 - a12*b10 + a13*b09) * det;
+  out[1]  = (a02*b10 - a01*b11 - a03*b09) * det;
+  out[2]  = (a31*b05 - a32*b04 + a33*b03) * det;
+  out[3]  = (a22*b04 - a21*b05 - a23*b03) * det;
+  out[4]  = (a12*b08 - a10*b11 - a13*b07) * det;
+  out[5]  = (a00*b11 - a02*b08 + a03*b07) * det;
+  out[6]  = (a32*b02 - a30*b05 - a33*b01) * det;
+  out[7]  = (a20*b05 - a22*b02 + a23*b01) * det;
+  out[8]  = (a10*b10 - a11*b08 + a13*b06) * det;
+  out[9]  = (a01*b08 - a00*b10 - a03*b06) * det;
+  out[10] = (a30*b04 - a31*b02 + a33*b00) * det;
+  out[11] = (a21*b02 - a20*b04 - a23*b00) * det;
+  out[12] = (a11*b07 - a10*b09 - a12*b06) * det;
+  out[13] = (a00*b09 - a01*b07 + a02*b06) * det;
+  out[14] = (a31*b01 - a30*b03 - a32*b00) * det;
+  out[15] = (a20*b03 - a21*b01 + a22*b00) * det;
+  return out;
+}
+function angleBetween(a, b) {
+  return Math.acos(clamp(v3Dot(v3Norm(a), v3Norm(b)), -1.0, 1.0));
+}
+function fromAngular(radius, theta, z = 0) {
+  return [radius * Math.cos(theta), radius * Math.sin(theta), z];
+}
+function smoothToVal(v, t, secs, timeToHalf) {
+  const x = Math.exp((secs / timeToHalf) * Math.log(0.5));
+  return v * x + t * (1 - x);
+}
+function smoothToVec(v, t, secs, timeToHalf) {
+  const x = Math.exp((secs / timeToHalf) * Math.log(0.5));
+  v[0] = v[0] * x + t[0] * (1 - x);
+  v[1] = v[1] * x + t[1] * (1 - x);
+  v[2] = v[2] * x + t[2] * (1 - x);
+}
+
+// ============================================================================
+// Materials & Lights
+// ============================================================================
+class Material {
+  constructor() {
+    this.ambient = [0.125, 0.435, 0.25];
+    this.diffuse = [0.25, 0.87, 0.5];
+    this.specular = [0.3, 0.3, 0.3];
+    this.specular_exp = 20;
+    this.tex_id = -1; // -1 = untextured, 0 = Copper, 1 = Soil
+    this.alpha = 0.5;
+  }
+}
+
+class MaterialManager {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    this.materials = [new Material()]; // id 0 = default material (used by GasStation)
+    this.nameToId = new Map();
+    this.recycleBin = [];
+  }
+  getId(name, mtl) {
+    if (this.nameToId.has(name)) return this.nameToId.get(name);
+    if (!mtl) throw new Error("Unknown material: " + name);
+    let id;
+    if (this.recycleBin.length > 0) {
+      id = this.recycleBin.pop();
+      this.materials[id] = mtl;
+    } else {
+      id = this.materials.length;
+      this.materials.push(mtl);
+    }
+    this.nameToId.set(name, id);
+    return id;
+  }
+  deleteId(name) {
+    const id = this.nameToId.get(name);
+    if (id !== undefined) {
+      this.recycleBin.push(id);
+      this.nameToId.delete(name);
+    }
+  }
+}
+
+// ============================================================================
+// Triangle & Cube Mesh Helper
+// ============================================================================
+class Triangle {
+  constructor(v0, v1, v2, mtl_id = 0, uv0 = [0,0], uv1 = [0,1], uv2 = [1,0]) {
+    this.v0 = v0; this.v1 = v1; this.v2 = v2;
+    this.mtl_id = mtl_id;
+    this.uv0 = uv0; this.uv1 = uv1; this.uv2 = uv2;
+  }
+  applyTransform(m) {
+    return new Triangle(
+      mat4MulPoint(m, this.v0),
+      mat4MulPoint(m, this.v1),
+      mat4MulPoint(m, this.v2),
+      this.mtl_id,
+      [this.uv0[0], this.uv0[1]],
+      [this.uv1[0], this.uv1[1]],
+      [this.uv2[0], this.uv2[1]]
+    );
+  }
+  static cube(xyz, mtl_id = 0) {
+    const x = xyz[0], y = xyz[1], z = xyz[2];
+    const ps = [
+      [-x,-y, z], [ x,-y, z], [-x,-y,-z], [ x,-y,-z],
+      [-x, y, z], [ x, y, z], [-x, y,-z], [ x, y,-z]
+    ];
+    return [
+      new Triangle(ps[0], ps[2], ps[3], mtl_id, [0,0], [0,1], [1,1]), // down
+      new Triangle(ps[0], ps[3], ps[1], mtl_id, [0,0], [1,1], [1,0]),
+      new Triangle(ps[0], ps[1], ps[5], mtl_id, [0,1], [1,1], [1,0]), // front
+      new Triangle(ps[0], ps[5], ps[4], mtl_id, [0,1], [1,0], [0,0]),
+      new Triangle(ps[0], ps[4], ps[6], mtl_id, [1,1], [1,0], [0,0]), // left
+      new Triangle(ps[0], ps[6], ps[2], mtl_id, [1,1], [0,0], [0,1]),
+      new Triangle(ps[7], ps[6], ps[4], mtl_id, [1,0], [0,0], [0,1]), // up
+      new Triangle(ps[7], ps[4], ps[5], mtl_id, [1,0], [0,1], [1,1]),
+      new Triangle(ps[7], ps[5], ps[1], mtl_id, [1,0], [0,0], [0,1]), // right
+      new Triangle(ps[7], ps[1], ps[3], mtl_id, [1,0], [0,1], [1,1]),
+      new Triangle(ps[7], ps[3], ps[2], mtl_id, [0,0], [0,1], [1,1]), // back
+      new Triangle(ps[7], ps[2], ps[6], mtl_id, [0,0], [1,1], [1,0])
+    ];
+  }
+}
+
+// ============================================================================
+// RigidBody (4-phase adaptive integration, matching common/rigid_body.cpp)
+// ============================================================================
+class RigidBody {
+  constructor() {
+    this.position = [0, 0, 0];
+    this.velocity = [0, 0, 0];
+    this.force    = [0, 0, 0];
+    this.theta = 0;
+    this.omega = 0;
+    this.alpha = 0;
+    this._position = [0, 0, 0];
+    this._velocity = [0, 0, 0];
+    this._theta = 0;
+    this._omega = 0;
+    this.mass = 1;
+    this.momentOfInertia = 10.0 / 6.0;
+  }
+  reset() {
+    this.force[0] = this.force[1] = this.force[2] = 0;
+    this.alpha = 0;
+  }
+  getMaxSafeDt(max_dt, max_step) {
+    const v_len = v3Len(this.velocity);
+    const a_len = v3Len(this.force) / this.mass;
+    if (v_len * max_dt + 0.5 * a_len * max_dt * max_dt <= max_step) return max_dt;
+    let dt = max_dt;
+    if (a_len > 1e-12) {
+      dt = (-v_len + Math.sqrt(v_len * v_len + 2.0 * a_len * max_step)) / a_len;
+    } else if (v_len > 1e-12) {
+      dt = max_step / v_len;
+    }
+    return Math.min(max_dt, dt);
+  }
+  updateVelocity(secs) {
+    this._velocity[0] = this.velocity[0];
+    this._velocity[1] = this.velocity[1];
+    this._velocity[2] = this.velocity[2];
+    this._omega = this.omega;
+    const invM = secs / this.mass;
+    this.velocity[0] += this.force[0] * invM;
+    this.velocity[1] += this.force[1] * invM;
+    this.velocity[2] += this.force[2] * invM;
+    this.omega += (this.alpha / this.momentOfInertia) * secs;
+  }
+  updatePosition(secs) {
+    this._position[0] = this.position[0];
+    this._position[1] = this.position[1];
+    this._position[2] = this.position[2];
+    this._theta = this.theta;
+    const h = 0.5 * secs;
+    this.position[0] += (this._velocity[0] + this.velocity[0]) * h;
+    this.position[1] += (this._velocity[1] + this.velocity[1]) * h;
+    this.position[2] += (this._velocity[2] + this.velocity[2]) * h;
+    this.theta = fmod(this.theta + (this._omega + this.omega) * h, 2.0 * PI);
+  }
+  getVelocityAt(rel) {
+    const c = Math.cos(this.theta), s = Math.sin(this.theta);
+    const rx = c * rel[0] - s * rel[1];
+    const ry = s * rel[0] + c * rel[1];
+    // cross([rx, ry, rel[2]], [0, 0, -1]) = [-ry, rx, 0]
+    return [
+      this.velocity[0] - ry * this.omega,
+      this.velocity[1] + rx * this.omega,
+      this.velocity[2]
+    ];
+  }
+}
+
+// ============================================================================
+// Scene Graph (VisibleObject)
+// ============================================================================
+class VisibleObject {
+  constructor(triangles = null) {
+    this.isLeaf = triangles !== null;
+    this.triangles = triangles;
+    this.transform = mat4Identity();
+    this.children = new Set();
+  }
+  setTransform(t) { this.transform = t; }
+  translate(o) { this.transform = mat4Mul(this.transform, mat4Translate(o)); }
+  rotate(axis, theta) { this.transform = mat4Mul(this.transform, mat4Rotate(axis, theta)); }
+  scale(s) { this.transform = mat4Mul(this.transform, mat4Scale(s)); }
+  resetForces() { for (const ch of this.children) ch.resetForces(); }
+  computeForces() { for (const ch of this.children) ch.computeForces(); }
+  getMaxSafeDt(max_dt) {
+    let dt = max_dt;
+    for (const ch of this.children) dt = Math.min(dt, ch.getMaxSafeDt(dt));
+    return dt;
+  }
+  updateVelocity(secs) { for (const ch of this.children) ch.updateVelocity(secs); }
+  updatePosition(secs) { for (const ch of this.children) ch.updatePosition(secs); }
+  prepareRender() { for (const ch of this.children) ch.prepareRender(); }
+  emitTriangles(parentTransform, out) {
+    const m = mat4Mul(parentTransform, this.transform);
+    if (this.isLeaf) {
+      const m0=m[0],m1=m[1],m2=m[2],m4=m[4],m5=m[5],m6=m[6],m8=m[8],m9=m[9],m10=m[10],m12=m[12],m13=m[13],m14=m[14];
+      const tris = this.triangles;
+      for (let i = 0; i < tris.length; i++) {
+        const t = tris[i];
+        const a = t.v0, b = t.v1, c = t.v2;
+        out.push(
+          m0*a[0]+m4*a[1]+m8*a[2]+m12,  m1*a[0]+m5*a[1]+m9*a[2]+m13,  m2*a[0]+m6*a[1]+m10*a[2]+m14,
+          m0*b[0]+m4*b[1]+m8*b[2]+m12,  m1*b[0]+m5*b[1]+m9*b[2]+m13,  m2*b[0]+m6*b[1]+m10*b[2]+m14,
+          m0*c[0]+m4*c[1]+m8*c[2]+m12,  m1*c[0]+m5*c[1]+m9*c[2]+m13,  m2*c[0]+m6*c[1]+m10*c[2]+m14,
+          t.uv0[0], t.uv0[1], t.uv1[0], t.uv1[1], t.uv2[0], t.uv2[1], t.mtl_id
+        );
+      }
+    } else {
+      for (const ch of this.children) ch.emitTriangles(m, out);
+    }
+  }
+}
+
+// ============================================================================
+// Fast Typed-Array Binned-SAH BVH Builder (matching common/bvh_node.cpp)
+// ============================================================================
+class BVHBuilder {
+  constructor() {
+    this.capTris = 0;
+    this.triIds = new Int32Array(0);
+    this.triMin = new Float32Array(0);
+    this.triMax = new Float32Array(0);
+    this.triCen = new Float32Array(0);
+    this.bvhData = new Float32Array(0);     // 8 floats (2 RGBA32F texels) per node
+    this.triGeomData = new Float32Array(0); // 12 floats (3 RGBA32F texels) per tri
+    this.triAttrData = new Float32Array(0); // 8 floats (2 RGBA32F texels) per tri
+    this.nodeCount = 0;
+    this.triCount = 0;
+    // Fixed 12-bin scratch buffers (zero GC per frame)
+    this.binMin = new Float32Array(12 * 3);
+    this.binMax = new Float32Array(12 * 3);
+    this.binCnt = new Int32Array(12);
+    this.leftArea = new Float32Array(11);
+    this.leftCnt = new Int32Array(11);
+  }
+  ensureCapacity(n) {
+    if (n > this.capTris) {
+      const cap = Math.max(n, this.capTris * 2, 1024);
+      this.capTris = cap;
+      this.triIds = new Int32Array(cap);
+      this.triMin = new Float32Array(cap * 3);
+      this.triMax = new Float32Array(cap * 3);
+      this.triCen = new Float32Array(cap * 3);
+      this.bvhData = new Float32Array(Math.max(2, cap * 2) * 8);
+      this.triGeomData = new Float32Array(cap * 12);
+      this.triAttrData = new Float32Array(cap * 8);
+    }
+  }
+  build(rawTris) {
+    const n = (rawTris.length / 16) | 0;
+    this.triCount = n;
+    this.ensureCapacity(Math.max(n, 2));
+    if (n === 0) {
+      this.nodeCount = 2;
+      this.bvhData.fill(0, 0, 16);
+      this.bvhData[0] = this.bvhData[1] = this.bvhData[2] = FLT_MAX;
+      this.bvhData[4] = this.bvhData[5] = this.bvhData[6] = -FLT_MAX;
+      return;
+    }
+    const triIds = this.triIds, triMin = this.triMin, triMax = this.triMax, triCen = this.triCen;
+    for (let i = 0; i < n; i++) {
+      triIds[i] = i;
+      const o = i * 16;
+      const x0 = rawTris[o], y0 = rawTris[o+1], z0 = rawTris[o+2];
+      const x1 = rawTris[o+3], y1 = rawTris[o+4], z1 = rawTris[o+5];
+      const x2 = rawTris[o+6], y2 = rawTris[o+7], z2 = rawTris[o+8];
+      const mnx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+      const mny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+      const mnz = z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2);
+      const mxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+      const mxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+      const mxz = z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2);
+      const i3 = i * 3;
+      triMin[i3] = mnx; triMin[i3+1] = mny; triMin[i3+2] = mnz;
+      triMax[i3] = mxx; triMax[i3+1] = mxy; triMax[i3+2] = mxz;
+      triCen[i3] = 0.5 * (mnx + mxx);
+      triCen[i3+1] = 0.5 * (mny + mxy);
+      triCen[i3+2] = 0.5 * (mnz + mxz);
+    }
+    this.nodeCount = 2; // 0 = root, 1 = padding, sibling pairs at (2,3), (4,5), ...
+    this.buildRange(0, 0, n - 1, 0);
+
+    // Pack sorted triangles into hot geometry (48 B = 12 floats) & cold attr (32 B = 8 floats)
+    const geom = this.triGeomData, attr = this.triAttrData;
+    for (let i = 0; i < n; i++) {
+      const o = triIds[i] * 16;
+      const x0 = rawTris[o], y0 = rawTris[o+1], z0 = rawTris[o+2];
+      const g = i * 12;
+      geom[g]   = x0;              geom[g+1] = y0;              geom[g+2] = z0;              geom[g+3] = 0;
+      geom[g+4] = rawTris[o+3]-x0; geom[g+5] = rawTris[o+4]-y0; geom[g+6] = rawTris[o+5]-z0; geom[g+7] = 0;
+      geom[g+8] = rawTris[o+6]-x0; geom[g+9] = rawTris[o+7]-y0; geom[g+10]= rawTris[o+8]-z0; geom[g+11]= 0;
+      const a = i * 8;
+      attr[a]   = rawTris[o+9];  attr[a+1] = rawTris[o+10];
+      attr[a+2] = rawTris[o+11]; attr[a+3] = rawTris[o+12];
+      attr[a+4] = rawTris[o+13]; attr[a+5] = rawTris[o+14];
+      attr[a+6] = rawTris[o+15]; attr[a+7] = 0;
+    }
+  }
+  buildRange(id, l, r, depth) {
+    const triIds = this.triIds, triMin = this.triMin, triMax = this.triMax, triCen = this.triCen;
+    let bmnx = FLT_MAX, bmny = FLT_MAX, bmnz = FLT_MAX;
+    let bmxx = -FLT_MAX, bmxy = -FLT_MAX, bmxz = -FLT_MAX;
+    let cmnx = FLT_MAX, cmny = FLT_MAX, cmnz = FLT_MAX;
+    let cmxx = -FLT_MAX, cmxy = -FLT_MAX, cmxz = -FLT_MAX;
+    for (let i = l; i <= r; i++) {
+      const t3 = triIds[i] * 3;
+      const x0 = triMin[t3], y0 = triMin[t3+1], z0 = triMin[t3+2];
+      const x1 = triMax[t3], y1 = triMax[t3+1], z1 = triMax[t3+2];
+      if (x0 < bmnx) bmnx = x0; if (y0 < bmny) bmny = y0; if (z0 < bmnz) bmnz = z0;
+      if (x1 > bmxx) bmxx = x1; if (y1 > bmxy) bmxy = y1; if (z1 > bmxz) bmxz = z1;
+      const cx = triCen[t3], cy = triCen[t3+1], cz = triCen[t3+2];
+      if (cx < cmnx) cmnx = cx; if (cy < cmny) cmny = cy; if (cz < cmnz) cmnz = cz;
+      if (cx > cmxx) cmxx = cx; if (cy > cmxy) cmxy = cy; if (cz > cmxz) cmxz = cz;
+    }
+    const bvh = this.bvhData;
+    const nOff = id * 8;
+    bvh[nOff] = bmnx; bvh[nOff+1] = bmny; bvh[nOff+2] = bmnz;
+    bvh[nOff+4] = bmxx; bvh[nOff+5] = bmxy; bvh[nOff+6] = bmxz;
+
+    const count = r - l + 1;
+    if (count <= 4 || depth >= 31) {
+      bvh[nOff+3] = l;
+      bvh[nOff+7] = count;
+      return;
+    }
+
+    const NUM_BINS = 12;
+    const binMin = this.binMin, binMax = this.binMax, binCnt = this.binCnt;
+    const leftArea = this.leftArea, leftCnt = this.leftCnt;
+    const cMinArr = [cmnx, cmny, cmnz];
+    const cMaxArr = [cmxx, cmxy, cmxz];
+
+    let bestAxis = -1, bestSplitBin = -1, bestCost = FLT_MAX, bestScale = 0, bestCMin = 0;
+
+    for (let axis = 0; axis < 3; axis++) {
+      const extent = cMaxArr[axis] - cMinArr[axis];
+      if (extent <= 1e-6) continue;
+      const scale = NUM_BINS / extent;
+      const cMin = cMinArr[axis];
+
+      for (let b = 0; b < NUM_BINS; b++) {
+        binCnt[b] = 0;
+        const b3 = b * 3;
+        binMin[b3] = binMin[b3+1] = binMin[b3+2] = FLT_MAX;
+        binMax[b3] = binMax[b3+1] = binMax[b3+2] = -FLT_MAX;
+      }
+      for (let i = l; i <= r; i++) {
+        const t3 = triIds[i] * 3;
+        let b = ((triCen[t3 + axis] - cMin) * scale) | 0;
+        if (b >= NUM_BINS) b = NUM_BINS - 1;
+        else if (b < 0) b = 0;
+        binCnt[b]++;
+        const b3 = b * 3;
+        if (triMin[t3]   < binMin[b3])   binMin[b3]   = triMin[t3];
+        if (triMin[t3+1] < binMin[b3+1]) binMin[b3+1] = triMin[t3+1];
+        if (triMin[t3+2] < binMin[b3+2]) binMin[b3+2] = triMin[t3+2];
+        if (triMax[t3]   > binMax[b3])   binMax[b3]   = triMax[t3];
+        if (triMax[t3+1] > binMax[b3+1]) binMax[b3+1] = triMax[t3+1];
+        if (triMax[t3+2] > binMax[b3+2]) binMax[b3+2] = triMax[t3+2];
+      }
+
+      let lmnx = FLT_MAX, lmny = FLT_MAX, lmnz = FLT_MAX;
+      let lmxx = -FLT_MAX, lmxy = -FLT_MAX, lmxz = -FLT_MAX;
+      let lcnt = 0;
+      for (let b = 0; b < NUM_BINS - 1; b++) {
+        if (binCnt[b] > 0) {
+          const b3 = b * 3;
+          if (binMin[b3]   < lmnx) lmnx = binMin[b3];
+          if (binMin[b3+1] < lmny) lmny = binMin[b3+1];
+          if (binMin[b3+2] < lmnz) lmnz = binMin[b3+2];
+          if (binMax[b3]   > lmxx) lmxx = binMax[b3];
+          if (binMax[b3+1] > lmxy) lmxy = binMax[b3+1];
+          if (binMax[b3+2] > lmxz) lmxz = binMax[b3+2];
+          lcnt += binCnt[b];
+        }
+        leftCnt[b] = lcnt;
+        if (lcnt > 0) {
+          const dx = lmxx - lmnx, dy = lmxy - lmny, dz = lmxz - lmnz;
+          leftArea[b] = 2.0 * (dx*dy + dx*dz + dy*dz);
+        } else {
+          leftArea[b] = 0;
+        }
+      }
+
+      let rmnx = FLT_MAX, rmny = FLT_MAX, rmnz = FLT_MAX;
+      let rmxx = -FLT_MAX, rmxy = -FLT_MAX, rmxz = -FLT_MAX;
+      let rcnt = 0;
+      for (let b = NUM_BINS - 1; b > 0; b--) {
+        if (binCnt[b] > 0) {
+          const b3 = b * 3;
+          if (binMin[b3]   < rmnx) rmnx = binMin[b3];
+          if (binMin[b3+1] < rmny) rmny = binMin[b3+1];
+          if (binMin[b3+2] < rmnz) rmnz = binMin[b3+2];
+          if (binMax[b3]   > rmxx) rmxx = binMax[b3];
+          if (binMax[b3+1] > rmxy) rmxy = binMax[b3+1];
+          if (binMax[b3+2] > rmxz) rmxz = binMax[b3+2];
+          rcnt += binCnt[b];
+        }
+        const split = b - 1;
+        if (leftCnt[split] > 0 && rcnt > 0) {
+          const dx = rmxx - rmnx, dy = rmxy - rmny, dz = rmxz - rmnz;
+          const cost = leftCnt[split] * leftArea[split] + rcnt * 2.0 * (dx*dy + dx*dz + dy*dz);
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestAxis = axis;
+            bestSplitBin = split;
+            bestScale = scale;
+            bestCMin = cMin;
+          }
+        }
+      }
+    }
+
+    const pdx = bmxx - bmnx, pdy = bmxy - bmny, pdz = bmxz - bmnz;
+    const parentArea = 2.0 * (pdx*pdy + pdx*pdz + pdy*pdz);
+    if (count <= 8 && (bestAxis === -1 || bestCost >= count * parentArea)) {
+      bvh[nOff+3] = l;
+      bvh[nOff+7] = count;
+      return;
+    }
+
+    let mid = (l + r) >> 1;
+    if (bestAxis !== -1) {
+      let i = l, j = r;
+      while (i <= j) {
+        let b = ((triCen[triIds[i] * 3 + bestAxis] - bestCMin) * bestScale) | 0;
+        if (b >= NUM_BINS) b = NUM_BINS - 1;
+        else if (b < 0) b = 0;
+        if (b <= bestSplitBin) {
+          i++;
+        } else {
+          const tmp = triIds[i];
+          triIds[i] = triIds[j];
+          triIds[j] = tmp;
+          j--;
+        }
+      }
+      mid = i - 1;
+      if (mid < l || mid >= r) mid = (l + r) >> 1;
+    }
+
+    const lch = this.nodeCount;
+    this.nodeCount += 2;
+    bvh[nOff+3] = lch;
+    bvh[nOff+7] = 0;
+    this.buildRange(lch, l, mid, depth + 1);
+    this.buildRange(lch + 1, mid + 1, r, depth + 1);
+  }
+}
+
+// ============================================================================
+// Camera & Input State
+// ============================================================================
+class InputState {
+  constructor() {
+    this.keys = new Set();
+    this.focused = false;
+  }
+  isDown(code) { return this.focused && this.keys.has(code); }
+}
+
+class CameraState {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    this.fov = 60.0 / 180.0 * PI;
+    this.speed = 5.0;
+    this.position = [0.0, 0.0, 2.0];
+    this.horizontal_angle = PI;
+    this.vertical_angle = 0.0;
+    this.direction = [0, 0, -1];
+    this.up = [0, 1, 0];
+  }
+  updateFromInputs(dt, input) {
+    this.direction = [
+      Math.cos(this.vertical_angle) * Math.sin(this.horizontal_angle),
+      Math.sin(this.vertical_angle),
+      Math.cos(this.vertical_angle) * Math.cos(this.horizontal_angle)
+    ];
+    const right = [
+      Math.sin(this.horizontal_angle - PI / 2.0),
+      0,
+      Math.cos(this.horizontal_angle - PI / 2.0)
+    ];
+    this.up = v3Cross(right, this.direction);
+    const step = dt * this.speed;
+    if (input.isDown("KeyT")) this.position = v3Add(this.position, v3Scale(this.direction, step));
+    if (input.isDown("KeyG")) this.position = v3Sub(this.position, v3Scale(this.direction, step));
+    if (input.isDown("KeyH")) this.position = v3Add(this.position, v3Scale(right, step));
+    if (input.isDown("KeyF")) this.position = v3Sub(this.position, v3Scale(right, step));
+    if (input.isDown("KeyY")) this.position = v3Add(this.position, v3Scale(this.up, step));
+    if (input.isDown("KeyR")) this.position = v3Sub(this.position, v3Scale(this.up, step));
+  }
+}
+
+// ============================================================================
+// Terrain: Block & Blocks (with block_lookup persistence & frustum streaming)
+// ============================================================================
+const DigDir = { Down: 0, Left: 1, Right: 2 };
+
+class Block extends VisibleObject {
+  constructor(ctx, position, size) {
+    super();
+    this.ctx = ctx;
+    this.position = position;
+    this.size = size;
+    this.dig_direction = DigDir.Down;
+    this.dig_progress = 0;
+    this.setTransform(mat4Translate(position));
+    this.meshChild = new VisibleObject(this.buildTriangles(size));
+    this.children.add(this.meshChild);
+  }
+  buildTriangles(size) {
+    const half = v3Scale(size, 0.5);
+    const shift = mat4Translate(half);
+    const tris = Triangle.cube(half);
+    const mtlCopper = new Material(); mtlCopper.tex_id = 0; mtlCopper.alpha = 1.0;
+    const mtlSoil   = new Material(); mtlSoil.tex_id = 1;   mtlSoil.alpha = 1.0;
+    const idCopper = this.ctx.materials.getId("block_copper", mtlCopper);
+    const idSoil   = this.ctx.materials.getId("block_soil", mtlSoil);
+    for (let i = 0; i < tris.length; i++) {
+      tris[i] = tris[i].applyTransform(shift);
+      tris[i].mtl_id = (i === 2 || i === 3) ? idCopper : idSoil;
+    }
+    return tris;
+  }
+  isCollidable(dx, dy) {
+    if (this.dig_direction === DigDir.Down)  return dy <= CONST.block_height * (1 - this.dig_progress);
+    if (this.dig_direction === DigDir.Left)  return dx <= CONST.block_width  * (1 - this.dig_progress);
+    if (this.dig_direction === DigDir.Right) return dx >= CONST.block_width  * this.dig_progress;
+    return false;
+  }
+  setDigState(dir, progress) {
+    this.dig_direction = dir;
+    this.dig_progress = progress;
+    this.children.delete(this.meshChild);
+    let tris, kid;
+    if (dir === DigDir.Down) {
+      tris = this.buildTriangles([this.size[0], this.size[1] * (1 - progress), this.size[2]]);
+      for (const i of [2,3,4,5,8,9,10,11]) {
+        if (tris[i].uv0[1] === 0) tris[i].uv0[1] = progress;
+        if (tris[i].uv1[1] === 0) tris[i].uv1[1] = progress;
+        if (tris[i].uv2[1] === 0) tris[i].uv2[1] = progress;
+      }
+      kid = new VisibleObject(tris);
+    } else if (dir === DigDir.Left) {
+      tris = this.buildTriangles([this.size[0] * (1 - progress), this.size[1], this.size[2]]);
+      for (const i of [0,1,2,3,6,7]) {
+        if (tris[i].uv0[0] === 1) tris[i].uv0[0] = 1 - progress;
+        if (tris[i].uv1[0] === 1) tris[i].uv1[0] = 1 - progress;
+        if (tris[i].uv2[0] === 1) tris[i].uv2[0] = 1 - progress;
+      }
+      for (const i of [10,11]) {
+        if (tris[i].uv0[0] === 0) tris[i].uv0[0] = progress;
+        if (tris[i].uv1[0] === 0) tris[i].uv1[0] = progress;
+        if (tris[i].uv2[0] === 0) tris[i].uv2[0] = progress;
+      }
+      kid = new VisibleObject(tris);
+    } else {
+      tris = this.buildTriangles([this.size[0] * (1 - progress), this.size[1], this.size[2]]);
+      for (const i of [0,1,2,3,6,7]) {
+        if (tris[i].uv0[0] === 0) tris[i].uv0[0] = progress;
+        if (tris[i].uv1[0] === 0) tris[i].uv1[0] = progress;
+        if (tris[i].uv2[0] === 0) tris[i].uv2[0] = progress;
+      }
+      for (const i of [10,11]) {
+        if (tris[i].uv0[0] === 1) tris[i].uv0[0] = 1 - progress;
+        if (tris[i].uv1[0] === 1) tris[i].uv1[0] = 1 - progress;
+        if (tris[i].uv2[0] === 1) tris[i].uv2[0] = 1 - progress;
+      }
+      kid = new VisibleObject(tris);
+      kid.translate([this.size[0] * progress, 0, 0]);
+    }
+    this.meshChild = kid;
+    this.children.add(kid);
+  }
+}
+
+class Blocks extends VisibleObject {
+  constructor(ctx, anchor) {
+    super();
+    this.ctx = ctx;
+    this.anchor = anchor;
+    this.active = new Map(); // key "x,y" -> Block | null (on-screen)
+    this.staged = new Map(); // key "x,y" -> Block | null (off-screen persisted)
+    this.blockPos = new Map(); // Block -> [x, y]
+    this.bounds = null; // { x_mn, x_mx, y_mn, y_mx }
+  }
+  key(x, y) { return x + "," + y; }
+  isSupposedCollidable(x, y) {
+    return y <= -5 || y >= 15 || x <= -15 || x >= 15 || (x >= -1 && x <= 1 && y === 2);
+  }
+  newBlock(xi, yi) {
+    if (!this.isSupposedCollidable(xi, yi)) return null;
+    const pos = [
+      this.anchor[0] + CONST.block_width * xi,
+      this.anchor[1] + CONST.block_height * yi,
+      this.anchor[2]
+    ];
+    const size = [CONST.block_width - 0.2, CONST.block_height - 0.2, CONST.block_depth];
+    const blk = new Block(this.ctx, pos, size);
+    this.blockPos.set(blk, [xi, yi]);
+    return blk;
+  }
+  lookUpOrNew(xi, yi, keepStaged) {
+    const k = this.key(xi, yi);
+    if (this.staged.has(k)) {
+      const b = this.staged.get(k);
+      if (!keepStaged) this.staged.delete(k);
+      return b;
+    }
+    const b = this.newBlock(xi, yi);
+    if (keepStaged) this.staged.set(k, b);
+    return b;
+  }
+  getPositionId(pos) {
+    return [
+      Math.floor((pos[0] - this.anchor[0]) / CONST.block_width),
+      Math.floor((pos[1] - this.anchor[1]) / CONST.block_height)
+    ];
+  }
+  getBlockXY(x, y) {
+    const k = this.key(x, y);
+    if (this.active.has(k)) return this.active.get(k);
+    return this.lookUpOrNew(x, y, true);
+  }
+  getBlock(pos) {
+    const [x, y] = this.getPositionId(pos);
+    return this.getBlockXY(x, y);
+  }
+  isCollidable(pos) {
+    const x = Math.floor((pos[0] - this.anchor[0]) / CONST.block_width);
+    const y = Math.floor((pos[1] - this.anchor[1]) / CONST.block_height);
+    const collided = this.getBlockXY(x, y);
+    if (collided === null) return false;
+    const dx = pos[0] - (x * CONST.block_width + this.anchor[0]);
+    const dy = pos[1] - (y * CONST.block_height + this.anchor[1]);
+    return collided.isCollidable(dx, dy);
+  }
+  destroy(blk) {
+    const p = this.blockPos.get(blk);
+    if (!p) return false;
+    const k = this.key(p[0], p[1]);
+    this.children.delete(blk);
+    this.blockPos.delete(blk);
+    if (this.active.has(k)) this.active.set(k, null);
+    else this.staged.set(k, null);
+    return true;
+  }
+  regionOnXYPlane() {
+    const cam = this.ctx.camera;
+    const dx = v3Norm(v3Cross(cam.direction, cam.up));
+    const aspect = this.ctx.height / this.ctx.width;
+    const dy = v3Scale(v3Norm(v3Cross(cam.direction, dx)), aspect);
+    const pos = cam.position;
+    const center = v3Add(pos, v3Scale(cam.direction, 1.0 / Math.tan(cam.fov / 2)));
+    let x_min = Infinity, y_min = Infinity, x_max = -Infinity, y_max = -Infinity;
+    const corners = [
+      v3Sub(v3Sub(center, dx), dy),
+      v3Add(v3Sub(center, dx), dy),
+      v3Sub(v3Add(center, dx), dy),
+      v3Add(v3Add(center, dx), dy)
+    ];
+    for (const target of corners) {
+      const dir = v3Sub(target, pos);
+      const t = pos[2] / dir[2];
+      const hx = pos[0] - dir[0] * t;
+      const hy = pos[1] - dir[1] * t;
+      if (hx < x_min) x_min = hx; if (hx > x_max) x_max = hx;
+      if (hy < y_min) y_min = hy; if (hy > y_max) y_max = hy;
+    }
+    return { x_min, x_max, y_min, y_max };
+  }
+  prepareRender() {
+    const { x_min, x_max, y_min, y_max } = this.regionOnXYPlane();
+    const x_mn = Math.floor((x_min - this.anchor[0]) / CONST.block_width) - 1;
+    const x_mx = Math.ceil((x_max - this.anchor[0]) / CONST.block_width) + 1;
+    const y_mn = Math.floor((y_min - this.anchor[1]) / CONST.block_height) - 1;
+    const y_mx = Math.ceil((y_max - this.anchor[1]) / CONST.block_height) + 1;
+
+    // Stage blocks that left the visible bounds
+    for (const [k, blk] of this.active) {
+      const comma = k.indexOf(",");
+      const xi = parseInt(k.slice(0, comma), 10);
+      const yi = parseInt(k.slice(comma + 1), 10);
+      if (xi < x_mn || xi > x_mx || yi < y_mn || yi > y_mx) {
+        this.active.delete(k);
+        this.staged.set(k, blk);
+        if (blk !== null) this.children.delete(blk);
+      }
+    }
+    // Activate blocks inside the visible bounds
+    for (let xi = x_mn; xi <= x_mx; xi++) {
+      for (let yi = y_mn; yi <= y_mx; yi++) {
+        const k = this.key(xi, yi);
+        if (!this.active.has(k)) {
+          const blk = this.lookUpOrNew(xi, yi, false);
+          this.active.set(k, blk);
+          if (blk !== null) this.children.add(blk);
+        }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Effects: Fume & Gravel
+// ============================================================================
+class Fume extends VisibleObject {
+  constructor(ctx, pos, speed, initR, finalR, initAlpha, period) {
+    super();
+    this.ctx = ctx;
+    this.position = [pos[0], pos[1], pos[2]];
+    this.speed = [speed[0], speed[1], speed[2]];
+    this.initial_radius = initR;
+    this.final_radius = finalR;
+    this.total_period = period;
+    this.omega = (Math.random() - 0.5) * 2.0 * PI;
+    this.time_passed = 0;
+    this.theta = Math.random() * 2.0 * PI;
+    this.initial_alpha = initAlpha;
+    this.material_counter = -1;
+    this.meshChild = new VisibleObject(this.buildTriangles());
+    this.children.add(this.meshChild);
+    this.setTransform(this.getTransform());
+  }
+  getMaterial() {
+    const alpha = this.initial_alpha * (1 - this.time_passed / this.total_period);
+    const mtl = new Material();
+    mtl.alpha = alpha;
+    mtl.ambient = [0.5, 0.5, 0.5];
+    mtl.diffuse = [1, 1, 1];
+    mtl.specular = [0, 0, 0];
+    if (this.material_counter !== -1) {
+      this.ctx.materials.deleteId("fume_" + this.material_counter);
+    }
+    this.material_counter = ++this.ctx.fumeCounter;
+    return this.ctx.materials.getId("fume_" + this.material_counter, mtl);
+  }
+  buildTriangles() {
+    const s3 = 0.5 * Math.sqrt(3);
+    return [new Triangle([0, 1, 0], [-s3, -0.5, 0], [s3, -0.5, 0], this.getMaterial())];
+  }
+  getTransform() {
+    const r = this.time_passed / this.total_period;
+    const sc = this.initial_radius * (1 - r) + this.final_radius * r;
+    const p = v3Add(this.position, v3Scale(this.speed, this.time_passed));
+    return mat4Mul(mat4Mul(mat4Translate(p), mat4Rotate([0,0,1], this.theta)), mat4Scale([sc, sc, sc]));
+  }
+  updatePosition(secs) {
+    this.time_passed += secs;
+    if (this.time_passed >= this.total_period) {
+      this.ctx.fumesParent.toErase.push(this);
+      if (this.material_counter !== -1) {
+        this.ctx.materials.deleteId("fume_" + this.material_counter);
+        this.material_counter = -1;
+      }
+      return;
+    }
+    this.theta = fmod(this.theta + this.omega * secs, 2.0 * PI);
+  }
+  prepareRender() {
+    this.children.delete(this.meshChild);
+    this.meshChild = new VisibleObject(this.buildTriangles());
+    this.children.add(this.meshChild);
+    this.setTransform(this.getTransform());
+  }
+}
+
+class FumesParent extends VisibleObject {
+  constructor() { super(); this.toErase = []; }
+  updatePosition(secs) {
+    for (const ch of this.children) ch.updatePosition(secs);
+    for (const ch of this.toErase) this.children.delete(ch);
+    this.toErase.length = 0;
+  }
+}
+
+class Gravel extends VisibleObject {
+  constructor(ctx, pos, speed) {
+    const mtl = new Material();
+    mtl.diffuse = [0.6, 0.6, 0.4];
+    mtl.ambient = [0.3, 0.3, 0.2];
+    mtl.specular = [0, 0, 0];
+    mtl.alpha = 1;
+    const id = ctx.materials.getId("gravel", mtl);
+    const sc = 0.1 + 0.2 * Math.random();
+    super(Triangle.cube([1 * sc, 0.5 * sc, 0.7 * sc], id));
+    this.ctx = ctx;
+    this.rb = new RigidBody();
+    this.rb.position = [pos[0], pos[1], pos[2]];
+    this.rb.velocity = [speed[0], speed[1], speed[2]];
+    this.theta_x = Math.random() * 2 * PI;
+    this.theta_y = Math.random() * 2 * PI;
+    this.theta_z = Math.random() * 2 * PI;
+    this.omega_x = (Math.random() * 2 - 1) * 2 * PI;
+    this.omega_y = (Math.random() * 2 - 1) * 2 * PI;
+    this.omega_z = (Math.random() * 2 - 1) * 2 * PI;
+    this.setTransform(this.getTransform());
+  }
+  getTransform() {
+    return mat4Mul(
+      mat4Mul(mat4Translate(this.rb.position), mat4Rotate([1,0,0], this.theta_x)),
+      mat4Mul(mat4Rotate([0,1,0], this.theta_y), mat4Rotate([0,0,1], this.theta_z))
+    );
+  }
+  resetForces() { this.rb.reset(); }
+  computeForces() { this.rb.force = [0, -CONST.gravity, 0]; }
+  updateVelocity(secs) { this.rb.updateVelocity(secs); }
+  updatePosition(secs) {
+    this.rb.updatePosition(secs);
+    const r = this.ctx.blocks.regionOnXYPlane();
+    const p = this.rb.position;
+    if (p[0] < r.x_min || p[0] > r.x_max || p[1] < r.y_min || p[1] > r.y_max) {
+      this.ctx.gravelsParent.toErase.push(this);
+      return;
+    }
+    this.theta_x = fmod(this.theta_x + this.omega_x * secs, 2 * PI);
+    this.theta_y = fmod(this.theta_y + this.omega_y * secs, 2 * PI);
+    this.theta_z = fmod(this.theta_z + this.omega_z * secs, 2 * PI);
+  }
+  prepareRender() { this.setTransform(this.getTransform()); }
+}
+
+class GravelsParent extends VisibleObject {
+  constructor() { super(); this.toErase = []; }
+  updatePosition(secs) {
+    for (const ch of this.children) ch.updatePosition(secs);
+    for (const ch of this.toErase) this.children.delete(ch);
+    this.toErase.length = 0;
+  }
+}
+
+// ============================================================================
+// Pod: Drill, Propeller, Tracks (Gear & Tooth), Body, Pod
+// ============================================================================
+class DrillBlade extends VisibleObject {
+  constructor(ctx, radius, rotate_angle, cone_angle, attack_angle) {
+    super();
+    this.ctx = ctx;
+    this.radius = radius;
+    this.rotate_angle = rotate_angle;
+    this.cone_angle = cone_angle;
+    this.attack_angle = attack_angle;
+    this.blade = new VisibleObject(this.getBladeTriangles());
+    this.support = new VisibleObject(this.getSupportTriangles());
+    this.children.add(this.blade);
+    this.children.add(this.support);
+    this.setFoldState(0);
+    this.setTransform(mat4Rotate([0,0,1], rotate_angle));
+  }
+  getBladeTriangles() {
+    const r = this.radius / Math.cos(this.cone_angle);
+    const vs = [[0,0,0], [r,0,0], [r, r/7, 0], [0, r/30, 0]];
+    const mtl = new Material();
+    mtl.diffuse = [0.3, 0.3, 0.3]; mtl.ambient = [0.15, 0.15, 0.15]; mtl.alpha = 1;
+    const id = this.ctx.materials.getId("pod_drill_blade_basic", mtl);
+    return [
+      new Triangle(vs[0], vs[1], vs[2], id),
+      new Triangle(vs[0], vs[2], vs[3], id),
+      new Triangle(vs[2], vs[1], vs[0], id),
+      new Triangle(vs[3], vs[2], vs[0], id)
+    ];
+  }
+  getSupportTriangles() {
+    const r = this.radius / Math.cos(this.cone_angle);
+    const t = r / 100;
+    const mtl = new Material();
+    mtl.diffuse = [0.5, 0.5, 0.5]; mtl.ambient = [0.25, 0.25, 0.25]; mtl.alpha = 1;
+    const id = this.ctx.materials.getId("pod_drill_blade_support", mtl);
+    return Triangle.cube([r / 4, t, t], id);
+  }
+  setFoldState(f) {
+    const r = this.radius / Math.cos(this.cone_angle);
+    const angle = this.cone_angle + f * (PI / 2 - this.cone_angle);
+    this.blade.setTransform(
+      mat4Mul(
+        mat4Mul(mat4Translate([0.5 * r * Math.cos(angle), 0, 0.5 * r * Math.sin(angle)]), mat4Rotate([0,1,0], angle)),
+        mat4Mul(mat4Translate([-r / 2, 0, 0]), mat4Rotate([1,0,0], this.attack_angle))
+      )
+    );
+    this.support.setTransform(mat4Mul(mat4Rotate([0,1,0], -angle), mat4Translate([r / 4, 0, 0])));
+  }
+}
+
+class PodDrill extends VisibleObject {
+  constructor(ctx, pod, radius, blade_count, basic_transform) {
+    super();
+    this.pod = pod;
+    this.radius = radius;
+    this.cone_angle = 50.0 / 180.0 * PI;
+    this.basic_transform = basic_transform;
+    this.fold_state = 0;
+    this.fold_target = 0;
+    this.blades = [];
+    for (let i = 0; i < blade_count; i++) {
+      const b = new DrillBlade(ctx, radius, 2 * PI * i / blade_count, this.cone_angle, 40.0 / 180.0 * PI);
+      this.blades.push(b);
+      this.children.add(b);
+    }
+    this.setFoldState(0);
+  }
+  setFoldTarget(t) { this.fold_target = t; }
+  getFoldState() { return this.fold_state; }
+  setFoldState(state) {
+    this.fold_state = state;
+    const ratio = 0.3;
+    const dirT = state > 0 ? mat4Identity() : mat4Rotate([0,0,1], -90.0 / 180.0 * PI);
+    if (1 - Math.abs(state) < ratio) {
+      const f = (1 - Math.abs(state)) / ratio;
+      for (const b of this.blades) b.setFoldState(f);
+      this.setTransform(mat4Mul(dirT, this.basic_transform));
+    } else {
+      const f = ((1 - Math.abs(state)) - ratio) / (1 - ratio);
+      for (const b of this.blades) b.setFoldState(1);
+      this.setTransform(mat4Mul(mat4Mul(dirT, this.basic_transform), mat4Translate([0, 0, -f * this.radius / Math.cos(this.cone_angle)])));
+    }
+  }
+  updatePosition(secs) {
+    const fold_speed = 2.0;
+    if (this.fold_target > this.fold_state) this.fold_state = Math.min(this.fold_target, this.fold_state + fold_speed * secs);
+    else this.fold_state = Math.max(this.fold_target, this.fold_state - fold_speed * secs);
+  }
+  prepareRender() { this.setFoldState(this.fold_state); }
+}
+
+class PropellerBlade extends VisibleObject {
+  constructor(ctx, radius, cycle_angle, turn_down_angle, reversed) {
+    const baseVerts = [
+      fromAngular(0, 0),
+      fromAngular(1, 0),
+      fromAngular(0.9, -7.0 / 180 * PI),
+      fromAngular(0.2, -40.0 / 180 * PI)
+    ];
+    let vs = baseVerts.map(v => v3Scale(v, radius));
+    if (reversed) {
+      vs = vs.map(v => [v[0], -v[1], v[2]]).reverse();
+    }
+    const mtl = new Material();
+    mtl.diffuse = [1, 1, 0]; mtl.ambient = [0.5, 0.5, 0]; mtl.alpha = 1;
+    const id = ctx.materials.getId("pod_blade_basic", mtl);
+    super([
+      new Triangle(vs[3], vs[2], vs[0], id),
+      new Triangle(vs[0], vs[2], vs[3], id),
+      new Triangle(vs[2], vs[1], vs[0], id),
+      new Triangle(vs[0], vs[1], vs[2], id)
+    ]);
+    this.fold_angle = 0;
+    this.cycle_angle = reversed ? -cycle_angle : cycle_angle;
+    this.turn_down_angle = reversed ? -turn_down_angle : turn_down_angle;
+  }
+  setFoldAngle(theta) {
+    this.fold_angle = theta;
+    this.setTransform(
+      mat4Mul(mat4Mul(mat4Rotate([0,0,1], this.cycle_angle), mat4Rotate([0,1,0], this.fold_angle)), mat4Rotate([1,0,0], this.turn_down_angle))
+    );
+  }
+}
+
+class PropellerBladeSet extends VisibleObject {
+  constructor(ctx, propeller, radius, reversed, height) {
+    super();
+    this.propeller = propeller;
+    this.reversed = reversed;
+    this.speed_ratio = 1;
+    this.height = height;
+    this.theta = 0;
+    this.blades = [];
+    const count = 3;
+    for (let i = 0; i < count; i++) {
+      const b = new PropellerBlade(ctx, radius, (2 * PI * i) / count, 20.0 / 180.0 * PI, reversed);
+      this.blades.push(b);
+      this.children.add(b);
+    }
+  }
+  setFoldState(f) { for (const b of this.blades) b.setFoldAngle(PI / 2 * f); }
+  updatePosition(secs) {
+    this.theta += (this.reversed ? -1 : 1) * secs * this.speed_ratio * 5 * this.propeller.getOmegaForBladeSets();
+    this.theta = fmod(this.theta, 2 * PI);
+  }
+  prepareRender() {
+    this.setTransform(mat4Mul(mat4Translate([0, 0, this.height]), mat4Rotate([0,0,1], this.theta)));
+  }
+}
+
+class PodPropeller extends VisibleObject {
+  constructor(ctx, pod, basic_transform) {
+    super();
+    this.ctx = ctx;
+    this.pod = pod;
+    this.basic_transform = basic_transform;
+    this.omega = 0;
+    this.friction = 1;
+    this.max_power = 50;
+    this.max_torque = 20;
+    this.folding_time = 0.5;
+    this.fold_state = 0;
+    this.default_fold_state = false;
+    const descs = [
+      { radius: 2.0, reversed: false, height: 1.0 },
+      { radius: 2.0, reversed: true,  height: 0.5 }
+    ];
+    this.bladesets = [];
+    this.height = 0;
+    this.max_height = 0;
+    for (const d of descs) {
+      const bs = new PropellerBladeSet(ctx, this, d.radius, d.reversed, d.height);
+      this.bladesets.push(bs);
+      this.children.add(bs);
+      this.height = Math.max(this.height, d.height);
+    }
+    for (const d of descs) {
+      this.max_height = Math.max(this.max_height, Math.max(0, d.radius - d.height) + this.height);
+    }
+    const pole_radius = 0.05;
+    const z_min = this.height - this.max_height, z_max = this.height;
+    const mtl = new Material();
+    mtl.diffuse = [0.5, 0.5, 0.5]; mtl.ambient = [0.25, 0.25, 0.25]; mtl.alpha = 1;
+    const pole = new VisibleObject(Triangle.cube([pole_radius, pole_radius, 0.5 * (z_max - z_min)], ctx.materials.getId("pod_propeller_pole", mtl)));
+    pole.translate([0, 0, 0.5 * (z_max - z_min) + z_min]);
+    this.children.add(pole);
+    this.setFoldState(0);
+  }
+  setFoldState(state) {
+    this.fold_state = state;
+    if (state < 0.7) {
+      const f = state / 0.7;
+      for (const bs of this.bladesets) bs.setFoldState(f);
+      this.setTransform(mat4Mul(this.basic_transform, mat4Translate([0, 0, Math.sin(f * PI / 2) * (this.max_height - this.height)])));
+    } else {
+      const h = (1 - state) / 0.3;
+      for (const bs of this.bladesets) bs.setFoldState(1);
+      this.setTransform(mat4Mul(this.basic_transform, mat4Translate([0, 0, -this.height + h * this.max_height])));
+    }
+  }
+  getOmegaForBladeSets() { return this.omega + Math.abs(this.pod.getCorrectiveAlpha()) / 3; }
+  getDownwardSpeed() {
+    const rb = this.pod.getRigidBody();
+    return v3Dot(rb.velocity, [-Math.sin(rb.theta), Math.cos(rb.theta), 0]);
+  }
+  getLiftForce() {
+    return (this.omega - this.getDownwardSpeed() * 0.05) * (1.0 - this.fold_state) * 5;
+  }
+  getAirFriction(s) { return 0.5 * s * s + 0.01 * Math.abs(s); }
+  updateVelocity(secs) {
+    const inp = this.ctx.input;
+    let torque = 0, friction_torque = 0;
+    if (inp.isDown("KeyS")) {
+      friction_torque += (this.omega > 0 ? -1 : 1) * Math.min(this.max_torque, this.omega !== 0 ? this.max_power / Math.abs(this.omega) : FLT_MAX);
+    } else if (inp.isDown("KeyW")) {
+      torque += Math.min(this.max_torque, this.omega > 0 ? this.max_power / this.omega : FLT_MAX);
+    }
+    torque -= this.getLiftForce() / 5 * 2;
+    friction_torque += (this.omega > 0 ? -1 : 1) * (this.friction + this.getAirFriction(this.omega));
+    if ((torque > 0) !== (torque + friction_torque > 0)) {
+      if (this.omega > 0) friction_torque = Math.max(friction_torque, -torque - this.omega / secs);
+      else friction_torque = Math.min(friction_torque, -torque - this.omega / secs);
+    }
+    torque += friction_torque;
+    this.omega += secs * torque;
+    super.updateVelocity(secs);
+  }
+  updatePosition(secs) {
+    const inp = this.ctx.input;
+    let want_to_fold = false;
+    if (inp.isDown("KeyW")) want_to_fold = false;
+    else if (inp.isDown("KeyS") && Math.abs(this.omega) <= PI / 10) want_to_fold = true;
+    else if (!inp.isDown("KeyW") && !inp.isDown("KeyS")) want_to_fold = this.default_fold_state;
+    this.fold_state = clamp(this.fold_state + (want_to_fold ? 1 : -1) * secs / this.folding_time, 0, 1);
+    super.updatePosition(secs);
+  }
+  prepareRender() {
+    this.setFoldState(this.fold_state);
+    super.prepareRender();
+  }
+}
+
+class TrackTooth extends VisibleObject {
+  constructor(ctx, pos) {
+    const mtl = new Material();
+    mtl.diffuse = [0.5, 0.5, 0.5]; mtl.ambient = [0.25, 0.25, 0.25]; mtl.alpha = 1;
+    super(Triangle.cube([0.1, 0.1, 0.1], ctx.materials.getId("pod_track_tooth", mtl)));
+    this.position = [0, 0, 0];
+    this.setPosition(pos);
+  }
+  setPosition(pos) {
+    this.position = [pos[0], pos[1], pos[2]];
+    this.setTransform(mat4Translate(pos));
+  }
+}
+
+class TrackGear extends VisibleObject {
+  constructor(ctx, rel_pos, radius, suspension_hardness, mass, pod, track) {
+    const n = 10, positions = [];
+    for (let i = 0; i < n; i++) positions.push([radius * Math.cos(2 * PI * i / n), radius * Math.sin(2 * PI * i / n), 0]);
+    const mtl = new Material();
+    mtl.diffuse = v3Scale(mtl.diffuse, 0.7);
+    mtl.ambient = v3Scale(mtl.diffuse, 0.5);
+    mtl.alpha = 1;
+    const mtl_id = ctx.materials.getId("pod_track_gear", mtl);
+    const tris = [];
+    for (let i = 2; i < n; i++) if (i !== 5) {
+      tris.push(new Triangle(positions[0], positions[i-1], positions[i], mtl_id));
+      tris.push(new Triangle(positions[i], positions[i-1], positions[0], mtl_id));
+    }
+    super(tris);
+    this.ctx = ctx;
+    this.relative_position = rel_pos;
+    this.radius = radius;
+    this.suspension_hardness = suspension_hardness;
+    this.mass = mass;
+    this.pod = pod;
+    this.track = track;
+    this.pre_matrix_y = pod.getMatrixY();
+    this.on_ground_countdown = 0;
+    this.back_to_track_dv = 0;
+    this.collided = null;
+    this.rb = new RigidBody();
+    this.rb.mass = mass;
+    this.rb.position = this.getDefaultPosition();
+    this.setTransform(mat4Translate(rel_pos));
+  }
+  applyTranslate(offset) {
+    this.rb.position = v3Add(this.rb.position, offset);
+    this.rb.theta += Math.abs(offset[0]) / this.radius;
+  }
+  getCollided() { return this.collided; }
+  isOnGround() { return this.on_ground_countdown > 0; }
+  getPosition() { return this.rb.position; }
+  getDefaultPosition() {
+    return mat4MulPoint(mat4Mul(mat4Mul(this.pod.getMatrixT(), this.pod.getMatrixZ()), this.pod.getMatrixY()), this.relative_position);
+  }
+  getReactForce() {
+    const on_pod_vel = this.pod.getRigidBody().getVelocityAt(mat4MulPoint(this.pod.getMatrixY(), this.relative_position));
+    const elastic = v3Scale(v3Sub(this.getPosition(), this.getDefaultPosition()), this.suspension_hardness);
+    const damp = v3Scale(v3Sub(on_pod_vel, this.rb.velocity), -0.5);
+    return v3Add(elastic, damp);
+  }
+  getBackToTrackDv() { return this.back_to_track_dv; }
+  resetForces() { this.rb.reset(); this.back_to_track_dv = 0; }
+  computeForces() {
+    const f = this.getReactForce();
+    const podRb = this.pod.getRigidBody();
+    if (f[0]*f[0] + f[1]*f[1] > 1e-9) {
+      const vec = v3Sub(this.getDefaultPosition(), podRb.position);
+      const a = v3Dot(vec, f) / v3Len(f);
+      const forceArm = v3Sub(vec, v3Scale(f, a));
+      podRb.alpha += v3Cross(forceArm, f)[2];
+    }
+    podRb.force = v3Add(podRb.force, f);
+    this.rb.force = v3Sub(this.rb.force, f);
+    this.rb.force[1] -= this.rb.mass * CONST.gravity;
+  }
+  getMaxSafeDt(max_dt) {
+    return this.rb.getMaxSafeDt(Math.min(max_dt, 1e-3), this.radius / 5.0);
+  }
+  updateVelocity(secs) { this.rb.updateVelocity(secs); }
+  rotateYAlongWithPod() {
+    const mat_y = this.pod.getMatrixY(), mat_z = this.pod.getMatrixZ(), mat_t = this.pod.getMatrixT();
+    const tz = mat4Mul(mat_t, mat_z);
+    const mat_trans = mat4Mul(mat4Mul(tz, mat_y), mat4Inverse(mat4Mul(tz, this.pre_matrix_y)));
+    this.rb.position = mat4MulPoint(mat_trans, this.rb.position);
+    this.pre_matrix_y = mat_y;
+  }
+  moveGearBackToTouchSurface(offset) {
+    let l = 0, r = 1;
+    while (r - l > 1e-9) {
+      const mid = (l + r) * 0.5;
+      if (this.ctx.blocks.isCollidable(v3Add(this.rb.position, v3Scale(offset, mid)))) r = mid;
+      else l = mid;
+    }
+    this.rb.position = v3Add(this.rb.position, v3Scale(offset, -1 + r));
+  }
+  inverseVelocityIfCollideWithBlocks() {
+    const blocks = this.ctx.blocks;
+    if (blocks.isCollidable(this.rb.position)) return;
+    const bounce_coe = 0.1, friction_coe = 0.5, r = this.radius;
+    const offsets = [[-r,0,0], [r,0,0], [0,-r,0], [0,r,0]];
+    for (const offset of offsets) {
+      const dir = v3Norm(offset);
+      const probe = v3Add(this.rb.position, offset);
+      if (blocks.isCollidable(probe)) {
+        this.collided = blocks.getBlock(probe);
+        this.moveGearBackToTouchSurface(offset);
+        const sub_vel = v3Dot(this.rb.velocity, dir);
+        if (sub_vel > 0) {
+          if (Math.abs(-1 - dir[1]) < 1e-9) this.on_ground_countdown = 0.1;
+          const dv = (1.0 + bounce_coe) * sub_vel;
+          this.rb.velocity = v3Sub(this.rb.velocity, v3Scale(dir, dv));
+          const hori_dir = v3Cross(dir, [0, 0, 1]);
+          const rot_dir = v3Norm(hori_dir);
+          const matY = this.pod.getMatrixY();
+          const speed_rot = v3Add(this.rb.velocity, v3Scale(mat4MulPoint(matY, rot_dir), this.track.getTrackSpeed()));
+          const hori_vec = v3Scale(hori_dir, v3Dot(hori_dir, speed_rot));
+          const slip_len = v3Len(hori_vec);
+          if (slip_len > 1e-12) {
+            let f_dv = v3Scale(hori_vec, -(dv * friction_coe) / slip_len);
+            if (v3Len(f_dv) > slip_len) f_dv = v3Scale(hori_vec, -1);
+            this.rb.velocity = v3Add(this.rb.velocity, f_dv);
+            this.back_to_track_dv += v3Dot(mat4MulPoint(mat4Inverse(matY), f_dv), rot_dir);
+          }
+        }
+      }
+    }
+  }
+  updatePosition(secs) {
+    this.rb.theta += (secs * this.track.getTrackSpeed()) / this.radius;
+    this.rotateYAlongWithPod();
+    this.collided = null;
+    this.rb.updatePosition(secs);
+    this.on_ground_countdown -= secs;
+    this.inverseVelocityIfCollideWithBlocks();
+  }
+  prepareRender() {
+    this.setTransform(mat4Mul(mat4Mul(mat4Translate(this.rb.position), this.pod.getMatrixY()), mat4Rotate([0,0,-1], this.rb.theta)));
+  }
+}
+
+class Track extends VisibleObject {
+  constructor(ctx, pod, offset) {
+    super();
+    this.ctx = ctx;
+    this.pod = pod;
+    this.track_cycle_speed = 1;
+    this.track_cycle_position = 0;
+    const height = 1, lengthUp = 4, lengthDown = 2.5;
+    this.gears = [
+      new TrackGear(ctx, v3Add(offset, [-lengthUp / 2,                        -height/2 + 0.4, 0]), 0.4,  7.0, 0.02,  pod, this),
+      new TrackGear(ctx, v3Add(offset, [(lengthDown*1 - lengthUp*3) / 8,      -height/2 + 0.2, 0]), 0.2, 10.0, 0.025, pod, this),
+      new TrackGear(ctx, v3Add(offset, [(lengthDown*2 - lengthUp*2) / 8,      -height/2 + 0.2, 0]), 0.2, 10.0, 0.03,  pod, this),
+      new TrackGear(ctx, v3Add(offset, [(lengthDown*3 - lengthUp*1) / 8,      -height/2 + 0.2, 0]), 0.2, 20.0, 0.03,  pod, this),
+      new TrackGear(ctx, v3Add(offset, [ lengthDown / 2,                      -height/2 + 0.5, 0]), 0.5, 15.0, 0.045, pod, this),
+      new TrackGear(ctx, v3Add(offset, [ lengthUp / 2,                         height/2,       0]), 0.2, 10.0, 0.01,  pod, this),
+      new TrackGear(ctx, v3Add(offset, [-lengthUp / 10,                        height/2,       0]), 0.3, 10.0, 0.01,  pod, this)
+    ];
+    for (const g of this.gears) this.children.add(g);
+    this.ground_gears = [this.gears[3], this.gears[4]];
+    this.front_gear = this.gears[5];
+    const chainLen = this.getChainLength(this.gears);
+    const count = Math.floor(chainLen / 0.3);
+    this.teeth = [];
+    for (let i = 0; i < count; i++) {
+      const t = new TrackTooth(ctx, this.getToothPosition(this.gears, i / count));
+      this.children.add(t);
+      this.teeth.push(t);
+    }
+  }
+  applyTranslate(offset) {
+    for (const g of this.gears) g.applyTranslate(offset);
+    this.track_cycle_position = fmod(fmod(this.track_cycle_position - Math.abs(offset[0]) / this.getChainLength(this.gears), 1) + 1, 1);
+  }
+  collideFront() { return this.front_gear.getCollided(); }
+  getTotalReactForce() {
+    let ret = [0, 0, 0];
+    for (const g of this.gears) ret = v3Add(ret, g.getReactForce());
+    return ret;
+  }
+  getTrackSpeed() { return this.track_cycle_speed; }
+  isAnyGearOnGround() { return this.gears.some(g => g.isOnGround()); }
+  isOnGround() { return this.ground_gears.every(g => g.isOnGround()); }
+  updateTrackSpeed(secs) {
+    const inp = this.ctx.input;
+    const A = inp.isDown("KeyA"), D = inp.isDown("KeyD"), S = inp.isDown("KeyS"), W = inp.isDown("KeyW");
+    const deaccel = ((A && D) || (S && !W)) ? 50 : 10;
+    let accel = this.track_cycle_speed > 0 ? -deaccel : deaccel;
+    if (this.isAnyGearOnGround()) {
+      if (A && !D) accel += 25;
+      if (D && !A) accel += 25;
+    }
+    this.track_cycle_speed += accel * secs;
+  }
+  updateVelocity(secs) {
+    this.updateTrackSpeed(secs);
+    super.updateVelocity(secs);
+  }
+  updatePosition(secs) {
+    super.updatePosition(secs);
+    let massSum = 0, weightedDv = 0;
+    for (const g of this.gears) {
+      massSum += g.mass;
+      weightedDv += g.mass * g.getBackToTrackDv();
+    }
+    this.track_cycle_speed += weightedDv / massSum;
+    const chainLen = this.getChainLength(this.gears);
+    this.track_cycle_position -= secs * this.track_cycle_speed / chainLen;
+    this.track_cycle_position = fmod(fmod(this.track_cycle_position, 1) + 1, 1);
+  }
+  prepareRender() {
+    super.prepareRender();
+    const n = this.teeth.length;
+    for (let i = 0; i < n; i++) {
+      this.teeth[i].setPosition(this.getToothPosition(this.gears, fmod(i / n + this.track_cycle_position, 1)));
+    }
+  }
+  getGearToSubchainVector(a, b) {
+    const dist = v3Dist(a.getPosition(), b.getPosition());
+    const cosV = (a.radius - b.radius) / dist;
+    if (cosV < -1 || cosV > 1) return [0, 0, 0];
+    const angle = PI / 2 - Math.acos(cosV);
+    const zAxis = mat4MulPoint(this.pod.getMatrixY(), [0, 0, 1]);
+    const mat = mat4Rotate(zAxis, angle);
+    return v3Norm(mat4MulPoint(mat, v3Cross(v3Sub(b.getPosition(), a.getPosition()), zAxis)));
+  }
+  getChainLength(chain) {
+    let ans = 0;
+    const n = chain.length;
+    for (let i = 0; i < n; i++) {
+      const a = chain[i], b = chain[(i + 1) % n], c = chain[(i + 2) % n];
+      const t1 = this.getGearToSubchainVector(a, b);
+      const t2 = this.getGearToSubchainVector(b, c);
+      const t = Math.pow(v3Len(v3Sub(b.getPosition(), a.getPosition())), 2) - Math.pow(b.radius - a.radius, 2);
+      if (t > 0) ans += Math.sqrt(t);
+      if ((t1[0]||t1[1]||t1[2]) && (t2[0]||t2[1]||t2[2])) ans += angleBetween(t1, t2) * b.radius;
+    }
+    return ans;
+  }
+  getToothPosition(chain, ratio) {
+    const target = this.getChainLength(chain) * ratio;
+    let cur = 0;
+    const n = chain.length;
+    for (let i = 0; i < n; i++) {
+      const a = chain[i], b = chain[(i + 1) % n], c = chain[(i + 2) % n];
+      const t1 = this.getGearToSubchainVector(a, b);
+      const t2 = this.getGearToSubchainVector(b, c);
+      const t = Math.pow(v3Len(v3Sub(b.getPosition(), a.getPosition())), 2) - Math.pow(b.radius - a.radius, 2);
+      if (t > 0) {
+        const l = Math.sqrt(t);
+        if (cur + l <= target) cur += l;
+        else {
+          const r = (target - cur) / l;
+          return v3Add(
+            v3Scale(v3Add(a.getPosition(), v3Scale(t1, a.radius)), 1 - r),
+            v3Scale(v3Add(b.getPosition(), v3Scale(t1, b.radius)), r)
+          );
+        }
+      }
+      if ((t1[0]||t1[1]||t1[2]) && (t2[0]||t2[1]||t2[2])) {
+        const angle = angleBetween(t1, t2);
+        const l = angle * b.radius;
+        if (cur + l <= target) cur += l;
+        else {
+          const r = (target - cur) / l;
+          const zAxis = mat4MulPoint(this.pod.getMatrixY(), [0, 0, 1]);
+          const mat = mat4Rotate(zAxis, angle * r);
+          return v3Add(b.getPosition(), v3Scale(mat4MulPoint(mat, t1), b.radius));
+        }
+      }
+    }
+    return chain[0].getPosition();
+  }
+}
+
+class PodTracks extends VisibleObject {
+  constructor(ctx, pod, offset) {
+    super();
+    const gap = 3.5;
+    this.left_track = new Track(ctx, pod, v3Add(offset, [0, 0, -gap / 2]));
+    this.rigt_track = new Track(ctx, pod, v3Add(offset, [0, 0,  gap / 2]));
+    this.children.add(this.left_track);
+    this.children.add(this.rigt_track);
+  }
+  applyTranslate(o) { this.left_track.applyTranslate(o); this.rigt_track.applyTranslate(o); }
+  collideFront() {
+    const l = this.left_track.collideFront(), r = this.rigt_track.collideFront();
+    return l === r ? r : null;
+  }
+  getTotalReactForce() { return v3Add(this.left_track.getTotalReactForce(), this.rigt_track.getTotalReactForce()); }
+  isOnGround() { return this.left_track.isOnGround() && this.rigt_track.isOnGround(); }
+}
+
+const DigIntention = { None: 0, Left: 1, Right: 2, Down: 3 };
+
+class PodBody extends VisibleObject {
+  constructor(ctx, pod) {
+    super();
+    this.ctx = ctx;
+    this.pod = pod;
+    this.body_radius = 1.5;
+    this.rotation_y = 0;
+    this.desired_rotation_y = 0;
+    this.on_ground_counter = 0;
+    this.block_digging = null;
+    this.gravel_pop = 0;
+    this.fume_pop = 0;
+    this.rb = new RigidBody();
+    this.rb.mass = 0.8;
+    this.propeller = new PodPropeller(ctx, pod, mat4Mul(mat4Translate([0, 1.5, 0]), mat4Rotate([1,0,0], -PI / 2)));
+    this.drill = new PodDrill(ctx, pod, 1.5, 50, mat4Mul(mat4Translate([1.5, 0, 0]), mat4Rotate([0,1,0], PI / 2)));
+    this.children.add(new VisibleObject(this.buildTriangles()));
+    this.children.add(this.propeller);
+    this.children.add(this.drill);
+  }
+  buildTriangles() {
+    const r = this.body_radius;
+    const mtl = new Material();
+    mtl.diffuse = [0.3, 0.2, 0.8]; mtl.ambient = [0.15, 0.1, 0.4]; mtl.alpha = 1;
+    const id = this.ctx.materials.getId("pod_body", mtl);
+    const tris = Triangle.cube([r, r, r], id);
+    const n = 10, edges = [];
+    for (let i = 0; i < n; i++) {
+      const th = 2 * PI * i / n;
+      edges.push([Math.cos(th), Math.sin(th), 1]);
+    }
+    const baseSpot = mat4Mul(mat4Rotate([0,1,0], 0.5 * PI), mat4Scale([0.5, 0.5, 0.5]));
+    const spots = [];
+    for (let i = 0; i < n; i++) {
+      spots.push(new Triangle(edges[i], edges[(i+1)%n], [0,0,0], id).applyTransform(baseSpot));
+      spots.push(new Triangle(edges[(i+1)%n], edges[i], [0,0,0], id).applyTransform(baseSpot));
+    }
+    const tL = mat4Translate([r, r, -r]), tR = mat4Translate([r, r, r]);
+    for (const s of spots) {
+      tris.push(s.applyTransform(tL));
+      tris.push(s.applyTransform(tR));
+    }
+    return tris;
+  }
+  getMatrixY() { return mat4Rotate([0,-1,0], this.rotation_y); }
+  getMatrixZ() { return mat4Rotate([0,0,1], this.rb.theta); }
+  getMatrixT() { return mat4Translate(this.rb.position); }
+  getRigidBody() { return this.rb; }
+  applyTranslate(o) { this.rb.position = v3Add(this.rb.position, o); }
+  resetForces() { this.rb.reset(); super.resetForces(); }
+  getCorrectiveAlpha() {
+    const t = -10 * this.rb.theta - this.rb.omega;
+    return Math.abs(t) * t - Math.abs(this.rb.omega) * this.rb.omega - this.rb.omega;
+  }
+  getForce() {
+    const lift = this.propeller.getLiftForce();
+    return [
+      -Math.sin(this.rb.theta) * lift,
+      -this.rb.mass * CONST.gravity + Math.cos(this.rb.theta) * lift,
+      0
+    ];
+  }
+  computeForces() {
+    const inp = this.ctx.input;
+    if (this.pod.isOnGround()) this.on_ground_counter = 0.5;
+    this.propeller.default_fold_state = this.on_ground_counter > 0.0;
+    if (inp.isDown("KeyA") && !inp.isDown("KeyD")) this.desired_rotation_y = PI;
+    if (inp.isDown("KeyD") && !inp.isDown("KeyA")) this.desired_rotation_y = 0;
+    if (!this.pod.isOnGround()) {
+      this.rb.alpha += this.getCorrectiveAlpha();
+      if (inp.isDown("KeyA")) this.rb.alpha += 5;
+      if (inp.isDown("KeyD")) this.rb.alpha -= 5;
+    }
+    this.rb.position[2] = this.rb.velocity[2] = 0;
+    this.rb.force = v3Add(this.rb.force, this.getForce());
+    super.computeForces();
+  }
+  getMaxSafeDt(max_dt) {
+    let dt = Math.min(max_dt, 1e-3);
+    dt = this.rb.getMaxSafeDt(dt, this.body_radius / 5.0);
+    return super.getMaxSafeDt(dt);
+  }
+  updateVelocity(secs) {
+    this.rb.updateVelocity(secs);
+    this.rb.velocity[2] = 0;
+    super.updateVelocity(secs);
+  }
+  getDigIntention() {
+    const inp = this.ctx.input;
+    if (!this.pod.isPodStableOnGround()) {
+      this.drill.setFoldTarget(this.on_ground_counter > 0 ? 1 : 0);
+      return DigIntention.None;
+    }
+    if (inp.isDown("KeyA") && !inp.isDown("KeyD")) {
+      this.drill.setFoldTarget(1);
+      return this.drill.getFoldState() === 1 ? DigIntention.Left : DigIntention.None;
+    }
+    if (inp.isDown("KeyD") && !inp.isDown("KeyA")) {
+      this.drill.setFoldTarget(1);
+      return this.drill.getFoldState() === 1 ? DigIntention.Right : DigIntention.None;
+    }
+    if (inp.isDown("KeyS") && !inp.isDown("KeyW")) {
+      this.drill.setFoldTarget(-1);
+      return this.drill.getFoldState() === -1 ? DigIntention.Down : DigIntention.None;
+    }
+    this.drill.setFoldTarget(this.pod.isOnGround() ? 1 : 0);
+    return DigIntention.None;
+  }
+  updateDigIntention(secs) {
+    if (this.block_digging === null) {
+      const intent = this.getDigIntention();
+      const faceDir = mat4MulPoint(this.getMatrixY(), [1, 0, 0]);
+      if ((intent === DigIntention.Left && faceDir[0] < 0) || (intent === DigIntention.Right && faceDir[0] > 0)) {
+        const b = this.pod.getCollideFront();
+        if (b !== null) {
+          this.block_digging = b;
+          b.setDigState(intent === DigIntention.Left ? DigDir.Left : DigDir.Right, 0);
+        }
+      }
+      if (intent === DigIntention.Down) {
+        const b = this.pod.getCollideDown();
+        if (b !== null) {
+          this.block_digging = b;
+          b.setDigState(DigDir.Down, 0);
+        }
+      }
+    } else {
+      const prog = this.block_digging.dig_progress;
+      const next = Math.min(1.0, prog + secs);
+      const dir = this.block_digging.dig_direction;
+      this.block_digging.setDigState(dir, next);
+      this.gravel_pop += secs * 60;
+      const r = this.body_radius;
+      if (dir === DigDir.Down) {
+        while (this.gravel_pop >= 1) {
+          this.gravel_pop -= 1;
+          this.ctx.gravelsParent.children.add(new Gravel(this.ctx,
+            v3Add(this.rb.position, [0, -r, 0]),
+            [(Math.random()*2-1)*10, 5 + 5*Math.random(), (Math.random()*2-1)*5]));
+        }
+        this.pod.applyTranslate([0, -CONST.block_height * (next - prog), 0]);
+      } else if (dir === DigDir.Left) {
+        while (this.gravel_pop >= 1) {
+          this.gravel_pop -= 1;
+          this.ctx.gravelsParent.children.add(new Gravel(this.ctx,
+            v3Add(this.rb.position, [-r, 0, 0]),
+            [Math.random()*10, 5 + 5*Math.random(), (Math.random()*2-1)*5]));
+        }
+        this.pod.applyTranslate([-CONST.block_width * (next - prog), 0, 0]);
+      } else {
+        while (this.gravel_pop >= 1) {
+          this.gravel_pop -= 1;
+          this.ctx.gravelsParent.children.add(new Gravel(this.ctx,
+            v3Add(this.rb.position, [r, 0, 0]),
+            [-Math.random()*10, 5 + 5*Math.random(), (Math.random()*2-1)*5]));
+        }
+        this.pod.applyTranslate([CONST.block_width * (next - prog), 0, 0]);
+      }
+      if (this.block_digging.dig_progress === 1) {
+        this.ctx.blocks.destroy(this.block_digging);
+        this.block_digging = null;
+      }
+    }
+  }
+  updateFume(secs) {
+    this.fume_pop += secs * 60;
+    const r = this.body_radius;
+    while (this.fume_pop > 1) {
+      this.fume_pop -= 1;
+      const pos = [-r, r, Math.random() - 0.5];
+      const spd = [-Math.random() * 0.5 - 0.1, 1.0 + Math.random() * 0.5, 0];
+      const trans = mat4Mul(mat4Mul(this.getMatrixT(), this.getMatrixZ()), this.getMatrixY());
+      this.ctx.fumesParent.children.add(
+        new Fume(this.ctx, mat4MulPoint(trans, pos), mat4MulPoint(this.getMatrixY(), spd), 0.1, 1.5, 0.1, 3)
+      );
+    }
+  }
+  inverseVelocityIfCollideWithBlocks() {
+    const blocks = this.ctx.blocks;
+    if (blocks.isCollidable(this.rb.position)) return;
+    const r = this.body_radius, bounce = 0.5;
+    let collided = false;
+    const preMat = mat4Mul(mat4Translate(this.rb._position), mat4Rotate([0,0,1], this.rb._theta));
+    const nowMat = mat4Mul(this.getMatrixT(), this.getMatrixZ());
+    const offsets = [[-r,-r,0],[-r,0,0],[-r,r,0],[0,-r,0],[0,r,0],[r,-r,0],[r,0,0],[r,r,0]];
+    const invM = 1.0 / this.rb.mass, invI = 1.0 / this.rb.momentOfInertia;
+    const sinT = Math.sin(this.rb.theta), cosT = Math.cos(this.rb.theta);
+    for (const o of offsets) {
+      const prePos = mat4MulPoint(preMat, o);
+      const nowPos = mat4MulPoint(nowMat, o);
+      if (!blocks.isCollidable(prePos) && blocks.isCollidable(nowPos)) {
+        const preId = blocks.getPositionId(prePos), nowId = blocks.getPositionId(nowPos);
+        const pv = this.rb.getVelocityAt(o);
+        if (nowId[1] === preId[1] - 1 && pv[1] < 0) {
+          const t = o[1] * -sinT + o[0] * cosT;
+          const f = (-bounce - 1) * (this.rb.velocity[1] + this.rb.omega * t) / (invM + t*t*invI);
+          this.rb.velocity[1] += f * invM; this.rb.omega += f * t * invI; collided = true;
+        }
+        if (nowId[1] === preId[1] + 1 && pv[1] > 0) {
+          const t = o[1] * -sinT + o[0] * cosT;
+          const f = (-bounce - 1) * (this.rb.velocity[1] + this.rb.omega * t) / (-invM - t*t*invI);
+          this.rb.velocity[1] -= f * invM; this.rb.omega -= f * t * invI; collided = true;
+        }
+        if (nowId[0] === preId[0] - 1 && pv[0] < 0) {
+          const t = o[0] * -sinT + o[1] * -cosT;
+          const f = (-bounce - 1) * (this.rb.velocity[0] + this.rb.omega * t) / (invM + t*t*invI);
+          this.rb.velocity[0] += f * invM; this.rb.omega += f * t * invI; collided = true;
+        }
+        if (nowId[0] === preId[0] + 1 && pv[0] > 0) {
+          const t = o[0] * -sinT + o[1] * -cosT;
+          const f = (-bounce - 1) * (this.rb.velocity[0] + this.rb.omega * t) / (-invM - t*t*invI);
+          this.rb.velocity[0] -= f * invM; this.rb.omega -= f * t * invI; collided = true;
+        }
+      }
+    }
+    if (collided) {
+      this.rb.position = [this.rb._position[0], this.rb._position[1], this.rb._position[2]];
+      this.rb.theta = this.rb._theta;
+    }
+  }
+  advanceCamera(secs) {
+    const cam = this.ctx.camera;
+    const look_offset = 1.3;
+    const t = [this.rb.position[0] - cam.position[0], this.rb.position[1] - cam.position[1], 0];
+    const desiredPos = [
+      this.rb.position[0],
+      this.rb.position[1],
+      30.0 / Math.sqrt(0.4 + v3Len(t) * 0.1)
+    ];
+    smoothToVec(cam.position, desiredPos, secs, 0.2);
+    const target = [
+      this.rb.position[0] + 0.1 * this.rb.velocity[0] - cam.position[0],
+      this.rb.position[1] + 0.1 * this.rb.velocity[1] - cam.position[1],
+      this.rb.position[2] + 0.1 * this.rb.velocity[2] - cam.position[2]
+    ];
+    const az = Math.abs(target[2]) || 1e-6;
+    target[0] /= az; target[1] /= az; target[2] /= az;
+    const len = Math.hypot(target[0], target[1]);
+    const tlen = Math.min(len, look_offset);
+    if (tlen === 0) { target[0] = target[1] = 0; }
+    else { target[0] *= tlen / len; target[1] *= tlen / len; }
+    smoothToVec(cam.direction, target, secs, 0.2);
+  }
+  updatePosition(secs) {
+    this.updateDigIntention(secs);
+    this.updateFume(secs);
+    this.rotation_y = smoothToVal(this.rotation_y, this.desired_rotation_y, secs, Math.max(Math.abs(this.desired_rotation_y - this.rotation_y) / PI, 0.2) * 0.2);
+    this.rb.updatePosition(secs);
+    this.rb.position[2] = 0;
+    this.inverseVelocityIfCollideWithBlocks();
+    this.advanceCamera(secs);
+    this.on_ground_counter = Math.max(0.0, this.on_ground_counter - secs);
+    super.updatePosition(secs);
+  }
+  prepareRender() {
+    const trans = mat4Mul(mat4Mul(this.getMatrixT(), this.getMatrixZ()), this.getMatrixY());
+    this.setTransform(trans);
+    const p = this.rb.position, r = this.body_radius;
+    this.ctx.lights[0] = [p[0] + CONST.block_width * 10, p[1] + CONST.block_height * 8, 50, 3000];
+    this.ctx.lights[1] = [p[0] - CONST.block_width * 8,  p[1] + CONST.block_height * 6, 20, 2000];
+    const hL = mat4MulPoint(trans, [r + 0.2, r, -r]);
+    const hR = mat4MulPoint(trans, [r + 0.2, r,  r]);
+    this.ctx.lights[2] = [hL[0], hL[1], hL[2], 100];
+    this.ctx.lights[3] = [hR[0], hR[1], hR[2], 100];
+    super.prepareRender();
+  }
+}
+
+class Pod extends VisibleObject {
+  constructor(ctx) {
+    super();
+    this.ctx = ctx;
+    this.body = new PodBody(ctx, this);
+    this.tracks = new PodTracks(ctx, this, [0, -1.5, 0]);
+    this.children.add(this.body);
+    this.children.add(this.tracks);
+  }
+  isOnGround() { return this.tracks.isOnGround(); }
+  isPodStableOnGround() {
+    if (!this.isOnGround()) return false;
+    const totalF = v3Add(this.body.getForce(), this.tracks.getTotalReactForce());
+    if (v3Len(totalF) > 2) return false;
+    if (v3Len(this.body.getRigidBody().velocity) > 1) return false;
+    return true;
+  }
+  getMatrixY() { return this.body.getMatrixY(); }
+  getMatrixZ() { return this.body.getMatrixZ(); }
+  getMatrixT() { return this.body.getMatrixT(); }
+  getRigidBody() { return this.body.getRigidBody(); }
+  getCorrectiveAlpha() { return this.body.getCorrectiveAlpha(); }
+  getCollideFront() { return this.tracks.collideFront(); }
+  getCollideDown() { return this.ctx.blocks.getBlock(v3Add(this.body.getRigidBody().position, [0, -CONST.block_height, 0])); }
+  applyTranslate(o) { this.body.applyTranslate(o); this.tracks.applyTranslate(o); }
+}
+
+// ============================================================================
+// Game World Container
+// ============================================================================
+class World {
+  constructor(input) {
+    this.input = input;
+    this.width = 960;
+    this.height = 540;
+    this.bvh = new BVHBuilder();
+    this.rawTris = [];
+    this.reset();
+  }
+  reset() {
+    this.materials = new MaterialManager();
+    this.camera = new CameraState();
+    this.lights = [
+      [0, 10, 5, 100], [0, 10, 5, 100],
+      [0, 10, 5, 100], [0, 10, 5, 100]
+    ];
+    this.fumeCounter = 0;
+    this.root = new VisibleObject();
+    this.blocks = new Blocks(this, [0, 0, -CONST.block_depth / 2]);
+    this.fumesParent = new FumesParent();
+    this.gravelsParent = new GravelsParent();
+    this.pod = new Pod(this);
+    this.root.children.add(this.pod);
+    this.root.children.add(this.blocks);
+    this.root.children.add(this.fumesParent);
+    this.root.children.add(this.gravelsParent);
+
+    // Load embedded GasStation.obj
+    const gsTris = [];
+    for (let i = 0; i < ASSET_GAS_FACES.length; i += 3) {
+      const i0 = ASSET_GAS_FACES[i] * 3;
+      const i1 = ASSET_GAS_FACES[i+1] * 3;
+      const i2 = ASSET_GAS_FACES[i+2] * 3;
+      gsTris.push(new Triangle(
+        [ASSET_GAS_VERTS[i0], ASSET_GAS_VERTS[i0+1], ASSET_GAS_VERTS[i0+2]],
+        [ASSET_GAS_VERTS[i1], ASSET_GAS_VERTS[i1+1], ASSET_GAS_VERTS[i1+2]],
+        [ASSET_GAS_VERTS[i2], ASSET_GAS_VERTS[i2+1], ASSET_GAS_VERTS[i2+2]],
+        0
+      ));
+    }
+    const gs = new VisibleObject(gsTris);
+    gs.translate([0, -4 * CONST.block_height, -1.5 * CONST.block_depth]);
+    gs.rotate([0, 1, 0], PI / 2);
+    this.root.children.add(gs);
+    this.root.prepareRender();
+  }
+  advance(secs) {
+    if (secs <= 0) return;
+    let remaining = Math.min(secs, 0.05);
+    while (remaining > 1e-9) {
+      this.root.resetForces();
+      this.root.computeForces();
+      const dt = Math.min(remaining, Math.max(this.root.getMaxSafeDt(remaining), 1e-6));
+      this.root.updateVelocity(dt);
+      this.root.updatePosition(dt);
+      remaining -= dt;
+    }
+  }
+  buildFrame(frameDt) {
+    this.camera.updateFromInputs(frameDt, this.input);
+    this.root.prepareRender();
+    this.rawTris.length = 0;
+    this.root.emitTriangles(mat4Identity(), this.rawTris);
+    this.bvh.build(this.rawTris);
+  }
+}
+
+// ============================================================================
+// WebGL 2 Ray-Tracing Renderer (Fullscreen Fragment Shader + RGBA32F Data Tex)
+// ============================================================================
+const VS_SRC = `#version 300 es
+precision highp float;
+const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+void main() {
+  gl_Position = vec4(POS[gl_VertexID], 0.0, 1.0);
+}`;
+
+const FS_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+
+// Data textures (width = 1024, indexed with bit-shifts: x = idx & 1023, y = idx >> 10)
+uniform sampler2D u_bvh;        // 2 texels/node: [mn.xyz, left_first], [mx.xyz, count]
+uniform sampler2D u_tri_geom;   // 3 texels/tri:  [v0], [e1], [e2]
+uniform sampler2D u_tri_attr;   // 2 texels/tri:  [uv0.xy, uv1.xy], [uv2.xy, material_id, 0]
+uniform sampler2D u_materials;  // 3 texels/mtl:  [ambient.rgb, alpha], [diffuse.rgb, tex_id], [specular.rgb, exp]
+uniform sampler2D u_tex_copper;
+uniform sampler2D u_tex_soil;
+
+uniform vec2  u_dims;
+uniform vec3  u_eye;
+uniform vec3  u_view;
+uniform vec3  u_up;
+uniform float u_fov;
+uniform int   u_light_count;
+uniform vec4  u_lights[8];
+
+out vec4 fragColor;
+
+const float FLT_MAX = 3.402823466e+38;
+
+struct Ray {
+  int pre_obj, obj;
+  float t, i;
+  vec3 pos, dir, n;
+  vec2 uv;
+};
+
+struct BVHNode {
+  vec3 mn;
+  int left_first;
+  vec3 mx;
+  int count;
+};
+
+vec4 fetchTex(sampler2D tex, int idx) {
+  return texelFetch(tex, ivec2(idx & 1023, idx >> 10), 0);
+}
+
+BVHNode fetchBVH(int id) {
+  int base = id << 1;
+  vec4 t0 = fetchTex(u_bvh, base);
+  vec4 t1 = fetchTex(u_bvh, base + 1);
+  return BVHNode(t0.xyz, int(t0.w + 0.5), t1.xyz, int(t1.w + 0.5));
+}
+
+void TriangleIntersect(inout Ray r, int obj_id) {
+  if (obj_id == r.pre_obj) return;
+  int base = obj_id * 3;
+  vec3 v0 = fetchTex(u_tri_geom, base).xyz;
+  vec3 e1 = fetchTex(u_tri_geom, base + 1).xyz;
+  vec3 e2 = fetchTex(u_tri_geom, base + 2).xyz;
+
+  vec3 pvec = cross(r.dir, e2);
+  float det = dot(e1, pvec);
+  if (det <= 1e-8) return;
+
+  float inv_det = 1.0 / det;
+  vec3 o = r.pos - v0;
+  float s1 = dot(o, pvec) * inv_det;
+  if (s1 < 0.0 || s1 > 1.0) return;
+
+  vec3 qvec = cross(o, e1);
+  float s2 = dot(r.dir, qvec) * inv_det;
+  if (s2 < 0.0 || s1 + s2 > 1.0) return;
+
+  float t = dot(e2, qvec) * inv_det;
+  if (t > 0.0 && t < r.t) {
+    r.obj = obj_id;
+    r.t = t;
+    r.uv = vec2(s1, s2);
+  }
+}
+
+vec3 SafeInvDir(vec3 dir) {
+  return vec3(
+    abs(dir.x) < 1e-12 ? (dir.x >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.x,
+    abs(dir.y) < 1e-12 ? (dir.y >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.y,
+    abs(dir.z) < 1e-12 ? (dir.z >= 0.0 ? 1e12 : -1e12) : 1.0 / dir.z
+  );
+}
+
+float AABBIntersect(vec3 ray_pos, vec3 inv_dir, float max_t, vec3 aabb_min, vec3 aabb_max) {
+  vec3 v1 = (aabb_min - ray_pos) * inv_dir;
+  vec3 v2 = (aabb_max - ray_pos) * inv_dir;
+  vec3 mn = min(v1, v2);
+  vec3 mx = max(v1, v2);
+  float mn_v = max(max(mn.x, mn.y), max(mn.z, 0.0));
+  float mx_v = min(min(mx.x, mx.y), min(mx.z, max_t));
+  return mn_v <= mx_v ? mn_v : FLT_MAX;
+}
+
+void BVHIntersect(inout Ray r) {
+  vec3 inv_dir = SafeInvDir(r.dir);
+  BVHNode node = fetchBVH(0);
+  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return;
+
+  int stack[32];
+  float stack_t[32];
+  int sp = 0;
+
+  while (true) {
+    if (node.count > 0) {
+      int end = node.left_first + node.count;
+      for (int i = node.left_first; i < end; i++) {
+        TriangleIntersect(r, i);
+      }
+    } else {
+      int left_id = node.left_first;
+      BVHNode left_node = fetchBVH(left_id);
+      BVHNode right_node = fetchBVH(left_id + 1);
+      float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
+      float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+      bool hit_x = (tx != FLT_MAX);
+      bool hit_y = (ty != FLT_MAX);
+      if (hit_x && hit_y) {
+        if (tx <= ty) {
+          stack[sp] = left_id + 1; stack_t[sp] = ty; sp++;
+          node = left_node;
+        } else {
+          stack[sp] = left_id; stack_t[sp] = tx; sp++;
+          node = right_node;
+        }
+        continue;
+      } else if (hit_x) {
+        node = left_node;
+        continue;
+      } else if (hit_y) {
+        node = right_node;
+        continue;
+      }
+    }
+    bool popped = false;
+    while (sp > 0) {
+      sp--;
+      if (stack_t[sp] < r.t) {
+        node = fetchBVH(stack[sp]);
+        popped = true;
+        break;
+      }
+    }
+    if (!popped) return;
+  }
+}
+
+bool HitTest(Ray r) {
+  vec3 inv_dir = SafeInvDir(r.dir);
+  BVHNode node = fetchBVH(0);
+  if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return false;
+
+  int stack[32];
+  int sp = 0;
+  float initial_t = r.t;
+
+  while (true) {
+    if (node.count > 0) {
+      int end = node.left_first + node.count;
+      for (int i = node.left_first; i < end; i++) {
+        TriangleIntersect(r, i);
+        if (r.t != initial_t) return true;
+      }
+    } else {
+      int left_id = node.left_first;
+      BVHNode left_node = fetchBVH(left_id);
+      BVHNode right_node = fetchBVH(left_id + 1);
+      float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
+      float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+      bool hit_x = (tx != FLT_MAX);
+      bool hit_y = (ty != FLT_MAX);
+      if (hit_x && hit_y) {
+        if (tx <= ty) {
+          stack[sp++] = left_id + 1;
+          node = left_node;
+        } else {
+          stack[sp++] = left_id;
+          node = right_node;
+        }
+        continue;
+      } else if (hit_x) {
+        node = left_node;
+        continue;
+      } else if (hit_y) {
+        node = right_node;
+        continue;
+      }
+    }
+    if (sp == 0) return false;
+    node = fetchBVH(stack[--sp]);
+  }
+}
+
+void Intersect(inout Ray r) {
+  r.t = FLT_MAX;
+  r.pre_obj = r.obj;
+  r.obj = -1;
+  BVHIntersect(r);
+  if (r.obj != -1) {
+    int base = r.obj * 3;
+    vec3 e1 = fetchTex(u_tri_geom, base + 1).xyz;
+    vec3 e2 = fetchTex(u_tri_geom, base + 2).xyz;
+    r.n = normalize(cross(e1, e2));
+    r.pos += r.dir * r.t;
+  }
+}
+
+vec3 PhongLighting(Ray ray, vec4 attr0, vec4 attr1, vec4 m0, vec4 m1, vec4 m2) {
+  vec3 specular_color = m2.rgb;
+  float ks_exp = m2.w;
+  int tex_id = int(floor(m1.w + 0.5));
+  vec3 ambient_color, diffuse_color;
+  if (tex_id < 0) {
+    ambient_color = m0.rgb;
+    diffuse_color = m1.rgb;
+  } else {
+    vec2 uv0 = attr0.xy, uv1 = attr0.zw, uv2 = attr1.xy;
+    vec2 tuv = uv1 * ray.uv.x + uv2 * ray.uv.y + uv0 * (1.0 - ray.uv.x - ray.uv.y);
+    diffuse_color = (tex_id == 0) ? texture(u_tex_copper, tuv).rgb : texture(u_tex_soil, tuv).rgb;
+    ambient_color = diffuse_color * 0.5;
+  }
+
+  vec3 ret = ambient_color;
+  for (int i = 0; i < 8; i++) {
+    if (i >= u_light_count) break;
+    vec3 light_pos = u_lights[i].xyz;
+    float light_power = u_lights[i].w;
+    vec3 to_light = light_pos - ray.pos;
+    float n_dot_to_light = dot(ray.n, to_light);
+    if (n_dot_to_light <= 0.0) continue;
+
+    float dist_sq = dot(to_light, to_light);
+    float dist = sqrt(dist_sq);
+    vec3 light_dir = to_light / dist;
+
+    vec3 h = normalize(-ray.dir + light_dir);
+    float diffuse_factor = min(n_dot_to_light / dist, 1.0);
+    float specular_factor = pow(clamp(dot(ray.n, h), 0.0, 1.0), ks_exp);
+    float attenuation = light_power / dist_sq;
+    vec3 contrib = (diffuse_color * diffuse_factor + specular_color * specular_factor) * attenuation;
+    if (max(contrib.r, max(contrib.g, contrib.b)) < 0.01) continue;
+
+    Ray ray_light = Ray(-1, ray.obj, dist, 0.0, ray.pos + 1e-5 * light_dir, light_dir, vec3(0.0), vec2(0.0));
+    if (!HitTest(ray_light)) {
+      ret += contrib;
+    }
+  }
+  return ret;
+}
+
+vec3 RayTracing(Ray r) {
+  vec3 rgb = vec3(0.0);
+  while (r.i > 0.1) {
+    Intersect(r);
+    if (r.obj == -1) break;
+    int aBase = r.obj << 1;
+    vec4 attr0 = fetchTex(u_tri_attr, aBase);
+    vec4 attr1 = fetchTex(u_tri_attr, aBase + 1);
+    int mtl_id = int(attr1.z + 0.5);
+    int mBase = mtl_id * 3;
+    vec4 m0 = fetchTex(u_materials, mBase);
+    vec4 m1 = fetchTex(u_materials, mBase + 1);
+    vec4 m2 = fetchTex(u_materials, mBase + 2);
+    float alpha = m0.w;
+    rgb += PhongLighting(r, attr0, attr1, m0, m1, m2) * r.i * alpha;
+    r.i *= (1.0 - alpha);
+    r.pos += 1e-5 * r.dir;
+  }
+  return rgb;
+}
+
+void main() {
+  vec2 pixel_coords = gl_FragCoord.xy - 0.5;
+  vec3 dx = normalize(cross(u_view, u_up));
+  vec3 dy = normalize(cross(u_view, dx));
+  vec3 center = u_eye + u_view * (u_dims.x * 0.5) / tan(u_fov * 0.5);
+  float x =   pixel_coords.x - u_dims.x * 0.5;
+  float y = -(pixel_coords.y - u_dims.y * 0.5);
+
+  vec3 dir = normalize(center + x * dx + y * dy - u_eye);
+  Ray ray_start = Ray(-1, -1, FLT_MAX, 1.0, u_eye, dir, vec3(0.0), vec2(0.0));
+  fragColor = vec4(RayTracing(ray_start), 1.0);
+}`;
+
+class WebGL2Renderer {
+  constructor(canvas) {
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "high-performance" });
+    if (!gl) throw new Error("WebGL 2 is not supported by this browser.");
+    this.gl = gl;
+    this.TEX_W = 1024;
+    this.program = this.createProgram(VS_SRC, FS_SRC);
+    this.vao = gl.createVertexArray();
+    this.texBVH = this.createDataTex();
+    this.texGeom = this.createDataTex();
+    this.texAttr = this.createDataTex();
+    this.texMtl = this.createDataTex();
+    this.texCopper = this.createImageTex(ASSET_COPPER_PNG);
+    this.texSoil = this.createImageTex(ASSET_SOIL_PNG);
+    this.mtlBuf = new Float32Array(0);
+    this.uploadScratch = new Float32Array(0);
+    this.lightFlat = new Float32Array(32);
+
+    this.u = {
+      bvh: gl.getUniformLocation(this.program, "u_bvh"),
+      geom: gl.getUniformLocation(this.program, "u_tri_geom"),
+      attr: gl.getUniformLocation(this.program, "u_tri_attr"),
+      mtl: gl.getUniformLocation(this.program, "u_materials"),
+      copper: gl.getUniformLocation(this.program, "u_tex_copper"),
+      soil: gl.getUniformLocation(this.program, "u_tex_soil"),
+      dims: gl.getUniformLocation(this.program, "u_dims"),
+      eye: gl.getUniformLocation(this.program, "u_eye"),
+      view: gl.getUniformLocation(this.program, "u_view"),
+      up: gl.getUniformLocation(this.program, "u_up"),
+      fov: gl.getUniformLocation(this.program, "u_fov"),
+      lightCount: gl.getUniformLocation(this.program, "u_light_count"),
+      lights: gl.getUniformLocation(this.program, "u_lights")
+    };
+  }
+  compile(type, src) {
+    const gl = this.gl;
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error("Shader compile error:\n" + gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  createProgram(vs, fs) {
+    const gl = this.gl;
+    const p = gl.createProgram();
+    gl.attachShader(p, this.compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, this.compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error("Program link error:\n" + gl.getProgramInfoLog(p));
+    }
+    return p;
+  }
+  createDataTex() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  createImageTex(dataUrl) {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128,128,128,255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const img = new Image();
+    img.onload = () => {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    };
+    img.src = dataUrl;
+    return t;
+  }
+  uploadRGBA32F(tex, floatArr, texelCount) {
+    const gl = this.gl;
+    const w = this.TEX_W;
+    const h = Math.max(1, Math.ceil(texelCount / w));
+    const needed = w * h * 4;
+    if (this.uploadScratch.length < needed) {
+      this.uploadScratch = new Float32Array(needed);
+    }
+    const usedFloats = texelCount * 4;
+    this.uploadScratch.set(floatArr.subarray(0, usedFloats), 0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, this.uploadScratch.subarray(0, needed));
+  }
+  render(world) {
+    const gl = this.gl;
+    const bvh = world.bvh;
+    this.uploadRGBA32F(this.texBVH,  bvh.bvhData,     bvh.nodeCount * 2);
+    this.uploadRGBA32F(this.texGeom, bvh.triGeomData, Math.max(1, bvh.triCount) * 3);
+    this.uploadRGBA32F(this.texAttr, bvh.triAttrData, Math.max(1, bvh.triCount) * 2);
+
+    const mtls = world.materials.materials;
+    const mTexels = Math.max(1, mtls.length) * 3;
+    if (this.mtlBuf.length < mTexels * 4) this.mtlBuf = new Float32Array(mTexels * 4);
+    for (let i = 0; i < mtls.length; i++) {
+      const m = mtls[i], o = i * 12;
+      this.mtlBuf[o]   = m.ambient[0];  this.mtlBuf[o+1] = m.ambient[1];  this.mtlBuf[o+2] = m.ambient[2];  this.mtlBuf[o+3] = m.alpha;
+      this.mtlBuf[o+4] = m.diffuse[0];  this.mtlBuf[o+5] = m.diffuse[1];  this.mtlBuf[o+6] = m.diffuse[2];  this.mtlBuf[o+7] = m.tex_id;
+      this.mtlBuf[o+8] = m.specular[0]; this.mtlBuf[o+9] = m.specular[1]; this.mtlBuf[o+10]= m.specular[2]; this.mtlBuf[o+11]= m.specular_exp;
+    }
+    this.uploadRGBA32F(this.texMtl, this.mtlBuf, mTexels);
+
+    gl.viewport(0, 0, world.width, world.height);
+    gl.useProgram(this.program);
+
+    const bindTex = (unit, tex, loc) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(loc, unit);
+    };
+    bindTex(0, this.texBVH,    this.u.bvh);
+    bindTex(1, this.texGeom,   this.u.geom);
+    bindTex(2, this.texAttr,   this.u.attr);
+    bindTex(3, this.texMtl,    this.u.mtl);
+    bindTex(4, this.texCopper, this.u.copper);
+    bindTex(5, this.texSoil,   this.u.soil);
+
+    const cam = world.camera;
+    gl.uniform2f(this.u.dims, world.width, world.height);
+    gl.uniform3f(this.u.eye,  cam.position[0],  cam.position[1],  cam.position[2]);
+    gl.uniform3f(this.u.view, cam.direction[0], cam.direction[1], cam.direction[2]);
+    gl.uniform3f(this.u.up,   cam.up[0],        cam.up[1],        cam.up[2]);
+    gl.uniform1f(this.u.fov,  cam.fov);
+
+    const lights = world.lights;
+    gl.uniform1i(this.u.lightCount, lights.length);
+    for (let i = 0; i < lights.length; i++) {
+      this.lightFlat[i*4]   = lights[i][0];
+      this.lightFlat[i*4+1] = lights[i][1];
+      this.lightFlat[i*4+2] = lights[i][2];
+      this.lightFlat[i*4+3] = lights[i][3];
+    }
+    gl.uniform4fv(this.u.lights, this.lightFlat);
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
+
+// ============================================================================
+// Bootstrap & UI Wiring (works inside Blogspot post or standalone page)
+// ============================================================================
+const stage = document.getElementById("csrt-stage");
+const canvas = document.getElementById("csrt-canvas");
+const hud = document.getElementById("csrt-hud");
+const overlay = document.getElementById("csrt-overlay");
+const errBox = document.getElementById("csrt-error");
+const scaleSel = document.getElementById("csrt-scale");
+const resetBtn = document.getElementById("csrt-reset");
+const fsBtn = document.getElementById("csrt-fs");
+
+if (!stage || !canvas) return;
+
+const input = new InputState();
+const world = new World(input);
+let renderer;
+try {
+  renderer = new WebGL2Renderer(canvas);
+} catch (err) {
+  errBox.style.display = "block";
+  errBox.textContent = "Failed to initialize WebGL2 ray tracer: " + err.message;
+  hud.textContent = "WebGL2 Error";
+  return;
+}
+
+const GAME_KEYS = new Set(["KeyW","KeyA","KeyS","KeyD","KeyT","KeyG","KeyF","KeyH","KeyR","KeyY"]);
+stage.addEventListener("click", () => stage.focus());
+stage.addEventListener("focus", () => { input.focused = true; overlay.classList.add("hidden"); });
+stage.addEventListener("blur",  () => { input.focused = false; input.keys.clear(); overlay.classList.remove("hidden"); });
+window.addEventListener("keydown", (e) => {
+  if (!input.focused) return;
+  if (GAME_KEYS.has(e.code)) { input.keys.add(e.code); e.preventDefault(); }
+});
+window.addEventListener("keyup", (e) => { input.keys.delete(e.code); });
+
+let resScale = parseFloat(scaleSel.value) || 0.5;
+function updateResolution() {
+  const rect = stage.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(160, Math.round(rect.width * dpr * resScale));
+  const h = Math.max(90,  Math.round(rect.height * dpr * resScale));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+    world.width = w;
+    world.height = h;
+  }
+}
+scaleSel.addEventListener("change", () => { resScale = parseFloat(scaleSel.value) || 0.5; updateResolution(); stage.focus(); });
+resetBtn.addEventListener("click", () => { world.reset(); stage.focus(); });
+fsBtn.addEventListener("click", () => {
+  if (!document.fullscreenElement) stage.requestFullscreen?.();
+  else document.exitFullscreen?.();
+  stage.focus();
+});
+window.addEventListener("resize", updateResolution);
+document.addEventListener("fullscreenchange", updateResolution);
+updateResolution();
+
+let lastTime = performance.now();
+let fpsAcc = 0, fpsFrames = 0;
+
+function loop(now) {
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  updateResolution();
+
+  world.advance(dt);
+  world.buildFrame(dt);
+  renderer.render(world);
+
+  fpsAcc += dt;
+  fpsFrames++;
+  if (fpsAcc >= 0.5) {
+    const ms = (fpsAcc / fpsFrames) * 1000;
+    const fps = fpsFrames / fpsAcc;
+    hud.textContent = `${ms.toFixed(1)} ms (${fps.toFixed(0)} FPS) | ${world.width}x${world.height} | ${world.bvh.triCount} tris`;
+    fpsAcc = 0;
+    fpsFrames = 0;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+<!-- BLOGSPOT SNIPPET END -->
+</body>
+</html>
