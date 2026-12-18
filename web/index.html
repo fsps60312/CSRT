@@ -36,6 +36,15 @@ html, body {
     #csrt-bar .csrt-actions { display: flex; gap: 6px; align-items: center; }
     #csrt-bar select, #csrt-bar button { background: #232b3b; color: #e6edf3; border: 1px solid #39445c; border-radius: 5px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
     #csrt-bar button:hover, #csrt-bar select:hover { background: #2e3950; }
+    #csrt-bar button.csrt-on { background: #264f78; border-color: #58a6ff; color: #fff; }
+    #csrt-touch { position: absolute; inset: 0; pointer-events: none; display: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #csrt-touch.visible { display: block; }
+    .csrt-pad { position: absolute; bottom: 12px; display: flex; gap: 10px; pointer-events: none; }
+    .csrt-pad-left { left: 12px; flex-direction: row; align-items: flex-end; }
+    .csrt-pad-right { right: 12px; flex-direction: column; align-items: flex-end; }
+    .csrt-tbtn { width: clamp(44px, 11vw, 62px); height: clamp(44px, 11vw, 62px); border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); background: rgba(18,24,36,0.55); color: rgba(255,255,255,0.92); font-size: 18px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+    .csrt-tbtn small { font-size: 9px; font-weight: 500; opacity: 0.8; margin-top: 2px; }
+    .csrt-tbtn.active { background: rgba(65,140,255,0.75); border-color: #9ecbff; transform: scale(0.95); }
     #csrt-error { display: none; padding: 14px; background: #3b151a; color: #ffd0d6; font-size: 13px; }
   </style>
   <div id="csrt-stage" tabindex="0" title="Click to focus and control the pod">
@@ -44,6 +53,16 @@ html, body {
     <div id="csrt-overlay">
       <div class="csrt-title">Click to Play — CSRT Ray-Traced Mining Pod</div>
       <div class="csrt-sub">W: Fly &middot; A / D: Drive, Tilt &amp; Dig &middot; S: Brake / Dig Down</div>
+    </div>
+    <div id="csrt-touch" aria-label="Touch controls">
+      <div class="csrt-pad csrt-pad-left">
+        <div class="csrt-tbtn" data-key="KeyA">&#9664;<small>A</small></div>
+        <div class="csrt-tbtn" data-key="KeyD">&#9654;<small>D</small></div>
+      </div>
+      <div class="csrt-pad csrt-pad-right">
+        <div class="csrt-tbtn" data-key="KeyW">&#9650;<small>FLY</small></div>
+        <div class="csrt-tbtn" data-key="KeyS">&#9660;<small>DIG</small></div>
+      </div>
     </div>
   </div>
   <div id="csrt-error"></div>
@@ -62,6 +81,7 @@ html, body {
         <option value="0.75">75% (Sharp)</option>
         <option value="1.0">100% (Native)</option>
       </select>
+      <button id="csrt-touch-toggle" type="button">Touch</button>
       <button id="csrt-reset" type="button">Reset</button>
       <button id="csrt-fs" type="button">Fullscreen</button>
     </div>
@@ -644,9 +664,19 @@ class BVHBuilder {
 class InputState {
   constructor() {
     this.keys = new Set();
+    this.touchCounts = new Map();
     this.focused = false;
   }
-  isDown(code) { return this.focused && this.keys.has(code); }
+  pressTouch(code) {
+    this.touchCounts.set(code, (this.touchCounts.get(code) || 0) + 1);
+  }
+  releaseTouch(code) {
+    const n = (this.touchCounts.get(code) || 0) - 1;
+    if (n <= 0) this.touchCounts.delete(code);
+    else this.touchCounts.set(code, n);
+  }
+  clearTouch() { this.touchCounts.clear(); }
+  isDown(code) { return (this.focused && this.keys.has(code)) || this.touchCounts.has(code); }
 }
 
 class CameraState {
@@ -2383,6 +2413,8 @@ const errBox = document.getElementById("csrt-error");
 const scaleSel = document.getElementById("csrt-scale");
 const resetBtn = document.getElementById("csrt-reset");
 const fsBtn = document.getElementById("csrt-fs");
+const touchLayer = document.getElementById("csrt-touch");
+const touchToggleBtn = document.getElementById("csrt-touch-toggle");
 
 if (!stage || !canvas) return;
 
@@ -2399,9 +2431,54 @@ try {
 }
 
 const GAME_KEYS = new Set(["KeyW","KeyA","KeyS","KeyD","KeyT","KeyG","KeyF","KeyH","KeyR","KeyY"]);
+const activePointers = new Map(); // pointerId -> { code, btn }
+let touchVisible = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+function syncOverlay() {
+  if (input.focused || touchVisible) overlay.classList.add("hidden");
+  else overlay.classList.remove("hidden");
+}
+function setTouchVisible(v) {
+  touchVisible = v;
+  touchLayer.classList.toggle("visible", v);
+  touchToggleBtn.classList.toggle("csrt-on", v);
+  if (!v) {
+    activePointers.clear();
+    input.clearTouch();
+    for (const btn of touchLayer.querySelectorAll(".csrt-tbtn")) btn.classList.remove("active");
+  }
+  syncOverlay();
+}
+setTouchVisible(touchVisible);
+
+// Multi-touch pointer bindings (supports holding W + A/D simultaneously with two thumbs)
+for (const btn of touchLayer.querySelectorAll(".csrt-tbtn")) {
+  const code = btn.getAttribute("data-key");
+  const release = (e) => {
+    const entry = activePointers.get(e.pointerId);
+    if (!entry) return;
+    activePointers.delete(e.pointerId);
+    input.releaseTouch(entry.code);
+    entry.btn.classList.remove("active");
+  };
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (activePointers.has(e.pointerId)) return;
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    activePointers.set(e.pointerId, { code, btn });
+    input.pressTouch(code);
+    btn.classList.add("active");
+  });
+  btn.addEventListener("pointerup", release);
+  btn.addEventListener("pointercancel", release);
+  btn.addEventListener("lostpointercapture", release);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+touchToggleBtn.addEventListener("click", () => { setTouchVisible(!touchVisible); });
+
 stage.addEventListener("click", () => stage.focus());
-stage.addEventListener("focus", () => { input.focused = true; overlay.classList.add("hidden"); });
-stage.addEventListener("blur",  () => { input.focused = false; input.keys.clear(); overlay.classList.remove("hidden"); });
+stage.addEventListener("focus", () => { input.focused = true; syncOverlay(); });
+stage.addEventListener("blur",  () => { input.focused = false; input.keys.clear(); syncOverlay(); });
 window.addEventListener("keydown", (e) => {
   if (!input.focused) return;
   if (GAME_KEYS.has(e.code)) { input.keys.add(e.code); e.preventDefault(); }
