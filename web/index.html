@@ -23,8 +23,10 @@ html, body {
 <div id="csrt-root" style="width:100%;max-width:960px;margin:0 auto;background:#11151d;border:1px solid #2a3140;border-radius:10px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6edf3;">
   <style>
     #csrt-root * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    #csrt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    #csrt-canvas { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #csrt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #csrt-stage:fullscreen, #csrt-stage:-webkit-full-screen { touch-action: none; }
+    #csrt-canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #csrt-stage:fullscreen #csrt-canvas, #csrt-stage:-webkit-full-screen #csrt-canvas { touch-action: none; }
     #csrt-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(8,10,16,0.58); color: #fff; text-align: center; pointer-events: none; transition: opacity 0.2s; padding: 16px; }
     #csrt-overlay.hidden { opacity: 0; }
     #csrt-overlay .csrt-title { font-size: 20px; font-weight: 700; margin-bottom: 6px; letter-spacing: 0.3px; }
@@ -43,7 +45,7 @@ html, body {
     .csrt-pad-left { left: 12px; flex-direction: row; align-items: flex-end; }
     .csrt-pad-right { right: 12px; flex-direction: column; align-items: flex-end; }
     .csrt-tbtn { width: clamp(44px, 11vw, 62px); height: clamp(44px, 11vw, 62px); border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); background: rgba(18,24,36,0.55); color: rgba(255,255,255,0.92); font-size: 18px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
-    .csrt-tbtn small { font-size: 9px; font-weight: 500; opacity: 0.8; margin-top: 2px; }
+    .csrt-tbtn small { font-size: 9px; font-weight: 500; opacity: 0.8; margin-top: 2px; pointer-events: none; }
     .csrt-tbtn.active { background: rgba(65,140,255,0.75); border-color: #9ecbff; transform: scale(0.95); }
     #csrt-error { display: none; padding: 14px; background: #3b151a; color: #ffd0d6; font-size: 13px; }
   </style>
@@ -2472,8 +2474,13 @@ for (const btn of touchLayer.querySelectorAll(".csrt-tbtn")) {
   btn.addEventListener("pointerup", release);
   btn.addEventListener("pointercancel", release);
   btn.addEventListener("lostpointercapture", release);
+  btn.addEventListener("touchstart", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  btn.addEventListener("touchmove",  (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  btn.addEventListener("selectstart", (e) => e.preventDefault());
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
 }
+stage.addEventListener("selectstart", (e) => e.preventDefault());
+stage.addEventListener("contextmenu", (e) => e.preventDefault());
 touchToggleBtn.addEventListener("click", () => { setTouchVisible(!touchVisible); });
 
 stage.addEventListener("click", () => stage.focus());
