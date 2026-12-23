@@ -168,10 +168,13 @@ vec3 SafeInvDir(in vec3 dir) {
 //     descended first and distant subtrees are culled on pop with `stack_t[sp] < r.t`.
 
 // Closest-hit BVH4 traversal: finds the nearest triangle along ray `r`.
+// Loads node axes sequentially to minimize live register count on Intel Iris Xe,
+// descends the nearest hit directly in `cur` without touching the stack on single-child hits,
+// and avoids nested stack-sorting loops.
 void BVHIntersect(inout Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
-	int   stack[32];
-	float stack_t[32];
+	int   stack[24];
+	float stack_t[24];
 	int   sp = 0;
 
 	int cur = 0;
@@ -185,60 +188,63 @@ void BVHIntersect(inout Ray r) {
 				TriangleIntersect(r, i);
 			}
 		} else {
-			const BVH4Node n = buf_bvh[cur];
-			const vec4 tx1 = (n.min_x - r.pos.x) * inv_dir.x;
-			const vec4 tx2 = (n.max_x - r.pos.x) * inv_dir.x;
-			vec4 tmin = min(tx1, tx2);
-			vec4 tmax = max(tx1, tx2);
+			vec4 t1 = (buf_bvh[cur].min_x - r.pos.x) * inv_dir.x;
+			vec4 t2 = (buf_bvh[cur].max_x - r.pos.x) * inv_dir.x;
+			vec4 tmin = min(t1, t2);
+			vec4 tmax = max(t1, t2);
 
-			const vec4 ty1 = (n.min_y - r.pos.y) * inv_dir.y;
-			const vec4 ty2 = (n.max_y - r.pos.y) * inv_dir.y;
-			tmin = max(tmin, min(ty1, ty2));
-			tmax = min(tmax, max(ty1, ty2));
+			t1 = (buf_bvh[cur].min_y - r.pos.y) * inv_dir.y;
+			t2 = (buf_bvh[cur].max_y - r.pos.y) * inv_dir.y;
+			tmin = max(tmin, min(t1, t2));
+			tmax = min(tmax, max(t1, t2));
 
-			const vec4 tz1 = (n.min_z - r.pos.z) * inv_dir.z;
-			const vec4 tz2 = (n.max_z - r.pos.z) * inv_dir.z;
-			tmin = max(tmin, min(tz1, tz2));
-			tmax = min(tmax, max(tz1, tz2));
+			t1 = (buf_bvh[cur].min_z - r.pos.z) * inv_dir.z;
+			t2 = (buf_bvh[cur].max_z - r.pos.z) * inv_dir.z;
+			tmin = max(tmin, min(t1, t2));
+			tmax = min(tmax, max(t1, t2));
 
 			tmin = max(tmin, vec4(0.0f));
 			tmax = min(tmax, vec4(r.t));
 
-			// Push all hitting children onto the stack (child == 0 marks an empty slot)
-			const int base_sp = sp;
-			if (n.child.x != 0 && tmin.x <= tmax.x) { stack[sp] = n.child.x; stack_t[sp] = tmin.x; sp++; }
-			if (n.child.y != 0 && tmin.y <= tmax.y) { stack[sp] = n.child.y; stack_t[sp] = tmin.y; sp++; }
-			if (n.child.z != 0 && tmin.z <= tmax.z) { stack[sp] = n.child.z; stack_t[sp] = tmin.z; sp++; }
-			if (n.child.w != 0 && tmin.w <= tmax.w) { stack[sp] = n.child.w; stack_t[sp] = tmin.w; sp++; }
+			const ivec4 ch = buf_bvh[cur].child;
 
-			const int hits = sp - base_sp;
-			if (hits > 0) {
-				if (hits == 2) {
-					if (stack_t[base_sp] < stack_t[base_sp + 1]) {
-						const int   tmp_c = stack[base_sp];
-						const float tmp_t = stack_t[base_sp];
-						stack[base_sp]     = stack[base_sp + 1];
-						stack_t[base_sp]   = stack_t[base_sp + 1];
-						stack[base_sp + 1] = tmp_c;
-						stack_t[base_sp + 1] = tmp_t;
-					}
-				} else if (hits > 2) {
-					// Descending insertion sort on 3..4 entries so nearest child sits on top (sp - 1)
-					for (int i = base_sp + 1; i < sp; i++) {
-						const int   kc = stack[i];
-						const float kt = stack_t[i];
-						int j = i - 1;
-						while (j >= base_sp && stack_t[j] < kt) {
-							stack[j + 1]   = stack[j];
-							stack_t[j + 1] = stack_t[j];
-							j--;
-						}
-						stack[j + 1]   = kc;
-						stack_t[j + 1] = kt;
-					}
+			int   best_c = 0;
+			float best_t = FLT_MAX;
+
+			if (ch.x != 0 && tmin.x <= tmax.x) {
+				best_c = ch.x;
+				best_t = tmin.x;
+			}
+			if (ch.y != 0 && tmin.y <= tmax.y) {
+				if (tmin.y < best_t) {
+					if (best_c != 0) { stack[sp] = best_c; stack_t[sp] = best_t; sp++; }
+					best_c = ch.y;
+					best_t = tmin.y;
+				} else {
+					stack[sp] = ch.y; stack_t[sp] = tmin.y; sp++;
 				}
-				sp--;
-				cur = stack[sp];
+			}
+			if (ch.z != 0 && tmin.z <= tmax.z) {
+				if (tmin.z < best_t) {
+					if (best_c != 0) { stack[sp] = best_c; stack_t[sp] = best_t; sp++; }
+					best_c = ch.z;
+					best_t = tmin.z;
+				} else {
+					stack[sp] = ch.z; stack_t[sp] = tmin.z; sp++;
+				}
+			}
+			if (ch.w != 0 && tmin.w <= tmax.w) {
+				if (tmin.w < best_t) {
+					if (best_c != 0) { stack[sp] = best_c; stack_t[sp] = best_t; sp++; }
+					best_c = ch.w;
+					best_t = tmin.w;
+				} else {
+					stack[sp] = ch.w; stack_t[sp] = tmin.w; sp++;
+				}
+			}
+
+			if (best_c != 0) {
+				cur = best_c;
 				continue;
 			}
 		}
@@ -261,7 +267,7 @@ void BVHIntersect(inout Ray r) {
 // blocks the ray closer than r.t (the distance to the light).
 bool HitTest(in Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
-	int stack[32];
+	int stack[24];
 	int sp = 0;
 	const float initial_t = r.t;
 
@@ -276,29 +282,35 @@ bool HitTest(in Ray r) {
 				if (r.t != initial_t) return true; // Occluder found -> early exit
 			}
 		} else {
-			const BVH4Node n = buf_bvh[cur];
-			const vec4 tx1 = (n.min_x - r.pos.x) * inv_dir.x;
-			const vec4 tx2 = (n.max_x - r.pos.x) * inv_dir.x;
-			vec4 tmin = min(tx1, tx2);
-			vec4 tmax = max(tx1, tx2);
+			vec4 t1 = (buf_bvh[cur].min_x - r.pos.x) * inv_dir.x;
+			vec4 t2 = (buf_bvh[cur].max_x - r.pos.x) * inv_dir.x;
+			vec4 tmin = min(t1, t2);
+			vec4 tmax = max(t1, t2);
 
-			const vec4 ty1 = (n.min_y - r.pos.y) * inv_dir.y;
-			const vec4 ty2 = (n.max_y - r.pos.y) * inv_dir.y;
-			tmin = max(tmin, min(ty1, ty2));
-			tmax = min(tmax, max(ty1, ty2));
+			t1 = (buf_bvh[cur].min_y - r.pos.y) * inv_dir.y;
+			t2 = (buf_bvh[cur].max_y - r.pos.y) * inv_dir.y;
+			tmin = max(tmin, min(t1, t2));
+			tmax = min(tmax, max(t1, t2));
 
-			const vec4 tz1 = (n.min_z - r.pos.z) * inv_dir.z;
-			const vec4 tz2 = (n.max_z - r.pos.z) * inv_dir.z;
-			tmin = max(tmin, min(tz1, tz2));
-			tmax = min(tmax, max(tz1, tz2));
+			t1 = (buf_bvh[cur].min_z - r.pos.z) * inv_dir.z;
+			t2 = (buf_bvh[cur].max_z - r.pos.z) * inv_dir.z;
+			tmin = max(tmin, min(t1, t2));
+			tmax = min(tmax, max(t1, t2));
 
 			tmin = max(tmin, vec4(0.0f));
 			tmax = min(tmax, vec4(r.t));
 
-			if (n.child.x != 0 && tmin.x <= tmax.x) stack[sp++] = n.child.x;
-			if (n.child.y != 0 && tmin.y <= tmax.y) stack[sp++] = n.child.y;
-			if (n.child.z != 0 && tmin.z <= tmax.z) stack[sp++] = n.child.z;
-			if (n.child.w != 0 && tmin.w <= tmax.w) stack[sp++] = n.child.w;
+			const ivec4 ch = buf_bvh[cur].child;
+			int next = 0;
+			if (ch.x != 0 && tmin.x <= tmax.x) { next = ch.x; }
+			if (ch.y != 0 && tmin.y <= tmax.y) { if (next != 0) stack[sp++] = ch.y; else next = ch.y; }
+			if (ch.z != 0 && tmin.z <= tmax.z) { if (next != 0) stack[sp++] = ch.z; else next = ch.z; }
+			if (ch.w != 0 && tmin.w <= tmax.w) { if (next != 0) stack[sp++] = ch.w; else next = ch.w; }
+
+			if (next != 0) {
+				cur = next;
+				continue;
+			}
 		}
 
 		if (sp == 0) return false;
