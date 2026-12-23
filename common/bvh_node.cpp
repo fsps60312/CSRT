@@ -1,11 +1,17 @@
 #include<common/bvh_node.hpp>
-#include<thread>
 
+bool BVHNode::enable_sbvh = true;
 std::atomic<int> BVHNode::node_count(0);
 std::vector<BVHNodeData>BVHNode::glob_bvh_nodes;
 std::vector<Triangle>BVHNode::glob_triangles;
 
 namespace {
+	constexpr int NUM_OBJECT_BINS = 12;
+	constexpr int NUM_SPATIAL_BINS = 8;
+	constexpr int MAX_DEPTH = 31;
+	constexpr int MAX_SPATIAL_DEPTH = 12;
+	constexpr float SPATIAL_ALPHA = 5e-4f;
+
 	struct Bin {
 		glm::vec3 mn = glm::vec3(FLT_MAX);
 		glm::vec3 mx = glm::vec3(-FLT_MAX);
@@ -18,9 +24,102 @@ namespace {
 		}
 	};
 
+	struct SpatialBin {
+		glm::vec3 mn = glm::vec3(FLT_MAX);
+		glm::vec3 mx = glm::vec3(-FLT_MAX);
+		int enter = 0;
+		int exit = 0;
+
+		inline void Expand(const glm::vec3& bmn, const glm::vec3& bmx) {
+			mn = glm::min(mn, bmn);
+			mx = glm::max(mx, bmx);
+		}
+	};
+
 	inline float SurfaceArea(const glm::vec3& mn, const glm::vec3& mx) {
 		const glm::vec3 d = mx - mn;
+		if (d.x <= 0.0f && d.y <= 0.0f && d.z <= 0.0f) return 0.0f;
 		return 2.0f * (d.x * d.y + d.x * d.z + d.y * d.z);
+	}
+
+	inline float OverlapArea(const glm::vec3& a_mn, const glm::vec3& a_mx,
+		const glm::vec3& b_mn, const glm::vec3& b_mx) {
+		const glm::vec3 ov_mn = glm::max(a_mn, b_mn);
+		const glm::vec3 ov_mx = glm::min(a_mx, b_mx);
+		if (ov_mn.x >= ov_mx.x || ov_mn.y >= ov_mx.y || ov_mn.z >= ov_mx.z) {
+			return 0.0f;
+		}
+		return SurfaceArea(ov_mn, ov_mx);
+	}
+
+	// Clips a triangle's current reference AABB against an axis-aligned split plane.
+	// Uses exact triangle-edge intersections tightened against the reference's existing box.
+	inline void SplitTriangleBox(
+		const Triangle& tri,
+		const glm::vec3& ref_mn,
+		const glm::vec3& ref_mx,
+		const int axis,
+		const float plane_pos,
+		glm::vec3& out_l_mn, glm::vec3& out_l_mx,
+		glm::vec3& out_r_mn, glm::vec3& out_r_mx) {
+
+		out_l_mn = glm::vec3(FLT_MAX);
+		out_l_mx = glm::vec3(-FLT_MAX);
+		out_r_mn = glm::vec3(FLT_MAX);
+		out_r_mx = glm::vec3(-FLT_MAX);
+
+		const auto& verts = tri.GetVertices();
+		const glm::vec3 v[3] = {
+			glm::vec3(verts[0]),
+			glm::vec3(verts[1]),
+			glm::vec3(verts[2])
+		};
+
+		for (int i = 0; i < 3; i++) {
+			const glm::vec3& a = v[i];
+			const glm::vec3& b = v[(i + 1) % 3];
+			const float da = a[axis];
+			const float db = b[axis];
+
+			if (da <= plane_pos) {
+				out_l_mn = glm::min(out_l_mn, a);
+				out_l_mx = glm::max(out_l_mx, a);
+			}
+			if (da >= plane_pos) {
+				out_r_mn = glm::min(out_r_mn, a);
+				out_r_mx = glm::max(out_r_mx, a);
+			}
+			if ((da < plane_pos && db > plane_pos) || (da > plane_pos && db < plane_pos)) {
+				const float t = (plane_pos - da) / (db - da);
+				glm::vec3 hit = a + t * (b - a);
+				hit[axis] = plane_pos;
+				out_l_mn = glm::min(out_l_mn, hit);
+				out_l_mx = glm::max(out_l_mx, hit);
+				out_r_mn = glm::min(out_r_mn, hit);
+				out_r_mx = glm::max(out_r_mx, hit);
+			}
+		}
+
+		// Intersect with existing clipped reference AABB so bounds tighten monotonically
+		out_l_mn = glm::max(out_l_mn, ref_mn);
+		out_l_mx = glm::min(out_l_mx, ref_mx);
+		out_l_mx[axis] = std::min(out_l_mx[axis], plane_pos);
+
+		out_r_mn = glm::max(out_r_mn, ref_mn);
+		out_r_mx = glm::min(out_r_mx, ref_mx);
+		out_r_mn[axis] = std::max(out_r_mn[axis], plane_pos);
+
+		// Guard against floating-point degeneracy on grazing triangles
+		if (out_l_mn.x > out_l_mx.x || out_l_mn.y > out_l_mx.y || out_l_mn.z > out_l_mx.z) {
+			out_l_mn = ref_mn;
+			out_l_mx = ref_mx;
+			out_l_mx[axis] = std::min(out_l_mx[axis], plane_pos);
+		}
+		if (out_r_mn.x > out_r_mx.x || out_r_mn.y > out_r_mx.y || out_r_mn.z > out_r_mx.z) {
+			out_r_mn = ref_mn;
+			out_r_mx = ref_mx;
+			out_r_mn[axis] = std::max(out_r_mn[axis], plane_pos);
+		}
 	}
 }
 
@@ -42,81 +141,92 @@ int BVHNode::Verify(const int id, const int depth, int& max_depth) {
 	return 1 + Verify(node.left_first, depth + 1, max_depth) + Verify(node.left_first + 1, depth + 1, max_depth);
 }
 
-void BVHNode::BuildRange(
+void BVHNode::BuildNode(
 	const int id,
-	const int l,
-	const int r,
+	std::vector<TriRef>& refs,
 	const int depth,
-	std::vector<int>& tri_ids,
-	const std::vector<AABB>& tri_aabbs,
-	const std::vector<glm::vec3>& tri_centroids) {
+	const float root_area,
+	int& spatial_budget,
+	std::vector<int>& leaf_tri_ids) {
 
-	assert(0 <= l && l <= r && r < (int)glob_triangles.size());
+	const int count = (int)refs.size();
+	assert(count > 0);
 
-	// Compute node AABB and centroid bounds in a single pass
+	// Compute node AABB and reference centroid bounds
 	glm::vec3 b_mn(FLT_MAX), b_mx(-FLT_MAX);
 	glm::vec3 c_mn(FLT_MAX), c_mx(-FLT_MAX);
-	for (int i = l; i <= r; i++) {
-		const int tid = tri_ids[i];
-		b_mn = glm::min(b_mn, tri_aabbs[tid].GetMn());
-		b_mx = glm::max(b_mx, tri_aabbs[tid].GetMx());
-		const glm::vec3& c = tri_centroids[tid];
+	for (int i = 0; i < count; i++) {
+		b_mn = glm::min(b_mn, refs[i].mn);
+		b_mx = glm::max(b_mx, refs[i].mx);
+		const glm::vec3 c = 0.5f * (refs[i].mn + refs[i].mx);
 		c_mn = glm::min(c_mn, c);
 		c_mx = glm::max(c_mx, c);
 	}
 
-	BVHNodeData& node = glob_bvh_nodes[id];
-	node.mn = b_mn;
-	node.mx = b_mx;
-
-	const int count = r - l + 1;
-	if (count <= 4 || depth >= 31) {
-		node.left_first = l;
+	auto make_leaf = [&]() {
+		BVHNodeData& node = glob_bvh_nodes[id];
+		node.mn = b_mn;
+		node.mx = b_mx;
+		node.left_first = (int)leaf_tri_ids.size();
 		node.count = count;
+		for (int i = 0; i < count; i++) {
+			leaf_tri_ids.push_back(refs[i].tri_id);
+		}
+	};
+
+	if (count <= 4 || depth >= MAX_DEPTH) {
+		make_leaf();
 		return;
 	}
 
-	// Binned SAH split (no heap allocations, O(N) per node)
-	constexpr int NUM_BINS = 12;
-	int best_axis = -1;
-	int best_split_bin = -1;
-	float best_cost = FLT_MAX;
-	float best_scale = 0.0f;
-	float best_c_min = 0.0f;
+	// ------------------------------------------------------------------------
+	// 1. Evaluate Binned Object Split (SAH on centroids)
+	// ------------------------------------------------------------------------
+	int obj_axis = -1;
+	int obj_split_bin = -1;
+	float obj_cost = FLT_MAX;
+	float obj_scale = 0.0f;
+	float obj_c_min = 0.0f;
+	glm::vec3 obj_l_mn(FLT_MAX), obj_l_mx(-FLT_MAX);
+	glm::vec3 obj_r_mn(FLT_MAX), obj_r_mx(-FLT_MAX);
 
 	for (int axis = 0; axis < 3; axis++) {
 		const float extent = c_mx[axis] - c_mn[axis];
 		if (extent <= 1e-6f) continue;
 
-		const float scale = float(NUM_BINS) / extent;
+		const float scale = float(NUM_OBJECT_BINS) / extent;
 		const float c_min = c_mn[axis];
 
-		Bin bins[NUM_BINS];
-		for (int i = l; i <= r; i++) {
-			const int tid = tri_ids[i];
-			int b = int((tri_centroids[tid][axis] - c_min) * scale);
-			if (b >= NUM_BINS) b = NUM_BINS - 1;
+		Bin bins[NUM_OBJECT_BINS];
+		for (int i = 0; i < count; i++) {
+			const float c = 0.5f * (refs[i].mn[axis] + refs[i].mx[axis]);
+			int b = int((c - c_min) * scale);
+			if (b >= NUM_OBJECT_BINS) b = NUM_OBJECT_BINS - 1;
 			else if (b < 0) b = 0;
-			bins[b].Add(tri_aabbs[tid].GetMn(), tri_aabbs[tid].GetMx());
+			bins[b].Add(refs[i].mn, refs[i].mx);
 		}
 
-		float left_area[NUM_BINS - 1];
-		int left_count[NUM_BINS - 1];
+		glm::vec3 left_mn[NUM_OBJECT_BINS - 1];
+		glm::vec3 left_mx[NUM_OBJECT_BINS - 1];
+		float left_area[NUM_OBJECT_BINS - 1];
+		int left_count[NUM_OBJECT_BINS - 1];
 		glm::vec3 l_mn(FLT_MAX), l_mx(-FLT_MAX);
 		int l_cnt = 0;
-		for (int b = 0; b < NUM_BINS - 1; b++) {
+		for (int b = 0; b < NUM_OBJECT_BINS - 1; b++) {
 			if (bins[b].count > 0) {
 				l_mn = glm::min(l_mn, bins[b].mn);
 				l_mx = glm::max(l_mx, bins[b].mx);
 				l_cnt += bins[b].count;
 			}
+			left_mn[b] = l_mn;
+			left_mx[b] = l_mx;
 			left_count[b] = l_cnt;
 			left_area[b] = l_cnt > 0 ? SurfaceArea(l_mn, l_mx) : 0.0f;
 		}
 
 		glm::vec3 r_mn(FLT_MAX), r_mx(-FLT_MAX);
 		int r_cnt = 0;
-		for (int b = NUM_BINS - 1; b > 0; b--) {
+		for (int b = NUM_OBJECT_BINS - 1; b > 0; b--) {
 			if (bins[b].count > 0) {
 				r_mn = glm::min(r_mn, bins[b].mn);
 				r_mx = glm::max(r_mx, bins[b].mx);
@@ -125,59 +235,246 @@ void BVHNode::BuildRange(
 			const int split = b - 1;
 			if (left_count[split] > 0 && r_cnt > 0) {
 				const float cost = float(left_count[split]) * left_area[split] + float(r_cnt) * SurfaceArea(r_mn, r_mx);
-				if (cost < best_cost) {
-					best_cost = cost;
-					best_axis = axis;
-					best_split_bin = split;
-					best_scale = scale;
-					best_c_min = c_min;
+				if (cost < obj_cost) {
+					obj_cost = cost;
+					obj_axis = axis;
+					obj_split_bin = split;
+					obj_scale = scale;
+					obj_c_min = c_min;
+					obj_l_mn = left_mn[split];
+					obj_l_mx = left_mx[split];
+					obj_r_mn = r_mn;
+					obj_r_mx = r_mx;
 				}
 			}
 		}
 	}
 
-	// If splitting isn't cheaper than keeping a small leaf, stop early
-	const float parent_area = SurfaceArea(b_mn, b_mx);
-	if (count <= 8 && (best_axis == -1 || best_cost >= float(count) * parent_area)) {
-		node.left_first = l;
-		node.count = count;
-		return;
-	}
+	// ------------------------------------------------------------------------
+	// 2. Evaluate Binned Spatial Split (SBVH, Stich et al. 2009)
+	//    Triggered only when object-split children have meaningful AABB overlap.
+	// ------------------------------------------------------------------------
+	int sp_axis = -1;
+	float sp_plane = 0.0f;
+	float sp_cost = FLT_MAX;
+	glm::vec3 sp_l_mn(FLT_MAX), sp_l_mx(-FLT_MAX);
+	glm::vec3 sp_r_mn(FLT_MAX), sp_r_mx(-FLT_MAX);
+	int sp_l_cnt = 0, sp_r_cnt = 0;
 
-	int mid = (l + r) / 2;
-	if (best_axis != -1) {
-		auto it = std::partition(tri_ids.begin() + l, tri_ids.begin() + r + 1,
-			[best_axis, best_split_bin, best_scale, best_c_min, &tri_centroids, NUM_BINS](const int tid) {
-				int b = int((tri_centroids[tid][best_axis] - best_c_min) * best_scale);
-				if (b >= NUM_BINS) b = NUM_BINS - 1;
-				else if (b < 0) b = 0;
-				return b <= best_split_bin;
-			});
-		mid = int(it - tri_ids.begin()) - 1;
-		if (mid < l || mid >= r) {
-			mid = (l + r) / 2;
+	if (enable_sbvh && depth < MAX_SPATIAL_DEPTH && spatial_budget > 0 && obj_axis != -1 && root_area > 0.0f) {
+		const float ov_area = OverlapArea(obj_l_mn, obj_l_mx, obj_r_mn, obj_r_mx);
+		if (ov_area > SPATIAL_ALPHA * root_area) {
+			for (int axis = 0; axis < 3; axis++) {
+				const float extent = b_mx[axis] - b_mn[axis];
+				if (extent <= 1e-6f) continue;
+
+				const float bin_width = extent / float(NUM_SPATIAL_BINS);
+				const float inv_bin_width = float(NUM_SPATIAL_BINS) / extent;
+				const float a_min = b_mn[axis];
+
+				SpatialBin sbins[NUM_SPATIAL_BINS];
+				for (int i = 0; i < count; i++) {
+					const TriRef& ref = refs[i];
+					int b0 = int((ref.mn[axis] - a_min) * inv_bin_width);
+					int b1 = int((ref.mx[axis] - a_min) * inv_bin_width);
+					b0 = std::max(0, std::min(NUM_SPATIAL_BINS - 1, b0));
+					b1 = std::max(b0, std::min(NUM_SPATIAL_BINS - 1, b1));
+
+					sbins[b0].enter++;
+					sbins[b1].exit++;
+
+					if (b0 == b1) {
+						sbins[b0].Expand(ref.mn, ref.mx);
+					} else {
+						glm::vec3 cur_mn = ref.mn;
+						glm::vec3 cur_mx = ref.mx;
+						const Triangle& tri = glob_triangles[ref.tri_id];
+						for (int b = b0; b < b1; b++) {
+							const float plane = a_min + float(b + 1) * bin_width;
+							glm::vec3 l_mn, l_mx, r_mn, r_mx;
+							SplitTriangleBox(tri, cur_mn, cur_mx, axis, plane, l_mn, l_mx, r_mn, r_mx);
+							sbins[b].Expand(l_mn, l_mx);
+							cur_mn = r_mn;
+							cur_mx = r_mx;
+						}
+						sbins[b1].Expand(cur_mn, cur_mx);
+					}
+				}
+
+				glm::vec3 left_mn[NUM_SPATIAL_BINS - 1];
+				glm::vec3 left_mx[NUM_SPATIAL_BINS - 1];
+				float left_area[NUM_SPATIAL_BINS - 1];
+				int left_count[NUM_SPATIAL_BINS - 1];
+				glm::vec3 l_mn(FLT_MAX), l_mx(-FLT_MAX);
+				int l_cnt = 0;
+				for (int b = 0; b < NUM_SPATIAL_BINS - 1; b++) {
+					l_cnt += sbins[b].enter;
+					if (sbins[b].mn.x <= sbins[b].mx.x) {
+						l_mn = glm::min(l_mn, sbins[b].mn);
+						l_mx = glm::max(l_mx, sbins[b].mx);
+					}
+					left_mn[b] = l_mn;
+					left_mx[b] = l_mx;
+					left_count[b] = l_cnt;
+					left_area[b] = (l_cnt > 0 && l_mn.x <= l_mx.x) ? SurfaceArea(l_mn, l_mx) : 0.0f;
+				}
+
+				glm::vec3 r_mn(FLT_MAX), r_mx(-FLT_MAX);
+				int r_cnt = 0;
+				for (int b = NUM_SPATIAL_BINS - 1; b > 0; b--) {
+					r_cnt += sbins[b].exit;
+					if (sbins[b].mn.x <= sbins[b].mx.x) {
+						r_mn = glm::min(r_mn, sbins[b].mn);
+						r_mx = glm::max(r_mx, sbins[b].mx);
+					}
+					const int split = b - 1;
+					const int lc = left_count[split];
+					const int rc = r_cnt;
+					const int extra_refs = lc + rc - count;
+					if (lc > 0 && rc > 0 && (lc < count || rc < count) && extra_refs <= spatial_budget) {
+						const float r_area = (r_mn.x <= r_mx.x) ? SurfaceArea(r_mn, r_mx) : 0.0f;
+						const float cost = float(lc) * left_area[split] + float(rc) * r_area;
+						if (cost < sp_cost) {
+							sp_cost = cost;
+							sp_axis = axis;
+							sp_plane = a_min + float(split + 1) * bin_width;
+							sp_l_mn = left_mn[split];
+							sp_l_mx = left_mx[split];
+							sp_r_mn = r_mn;
+							sp_r_mx = r_mx;
+							sp_l_cnt = lc;
+							sp_r_cnt = rc;
+						}
+					}
+				}
+			}
 		}
 	}
 
-	// Lock-free allocation from pre-sized flat array: even/odd sibling pair (64-byte cache-line aligned)
+	const bool use_spatial = (sp_axis != -1 && sp_cost < obj_cost);
+	const float best_cost = use_spatial ? sp_cost : obj_cost;
+
+	// If splitting isn't cheaper than keeping a small leaf, stop early
+	const float parent_area = SurfaceArea(b_mn, b_mx);
+	if (count <= 8 && ((obj_axis == -1 && sp_axis == -1) || best_cost >= float(count) * parent_area)) {
+		make_leaf();
+		return;
+	}
+
+	std::vector<TriRef> left_refs;
+	std::vector<TriRef> right_refs;
+
+	if (use_spatial) {
+		left_refs.reserve(sp_l_cnt);
+		right_refs.reserve(sp_r_cnt);
+
+		// Track unsplitting candidate boxes to avoid duplicating refs that don't actually help SAH
+		glm::vec3 cur_l_mn = sp_l_mn, cur_l_mx = sp_l_mx;
+		glm::vec3 cur_r_mn = sp_r_mn, cur_r_mx = sp_r_mx;
+		int cur_lc = sp_l_cnt, cur_rc = sp_r_cnt;
+		int dups_used = 0;
+
+		for (int i = 0; i < count; i++) {
+			const TriRef& ref = refs[i];
+			if (ref.mx[sp_axis] <= sp_plane) {
+				left_refs.push_back(ref);
+			} else if (ref.mn[sp_axis] >= sp_plane) {
+				right_refs.push_back(ref);
+			} else {
+				// Reference straddles sp_plane: compare keeping in both vs unsplitting into left or right only
+				const glm::vec3 ul_mn = glm::min(cur_l_mn, ref.mn);
+				const glm::vec3 ul_mx = glm::max(cur_l_mx, ref.mx);
+				const glm::vec3 ur_mn = glm::min(cur_r_mn, ref.mn);
+				const glm::vec3 ur_mx = glm::max(cur_r_mx, ref.mx);
+
+				const float area_l = SurfaceArea(cur_l_mn, cur_l_mx);
+				const float area_r = SurfaceArea(cur_r_mn, cur_r_mx);
+				const float c_both = area_l * float(cur_lc) + area_r * float(cur_rc);
+				const float c_left = SurfaceArea(ul_mn, ul_mx) * float(cur_lc) + area_r * float(cur_rc - 1);
+				const float c_right = area_l * float(cur_lc - 1) + SurfaceArea(ur_mn, ur_mx) * float(cur_rc);
+
+				if (c_left <= c_both && c_left <= c_right) {
+					left_refs.push_back(ref);
+					cur_l_mn = ul_mn;
+					cur_l_mx = ul_mx;
+					cur_rc--;
+				} else if (c_right <= c_both) {
+					right_refs.push_back(ref);
+					cur_r_mn = ur_mn;
+					cur_r_mx = ur_mx;
+					cur_lc--;
+				} else if (dups_used < spatial_budget) {
+					glm::vec3 l_mn, l_mx, r_mn, r_mx;
+					SplitTriangleBox(glob_triangles[ref.tri_id], ref.mn, ref.mx, sp_axis, sp_plane, l_mn, l_mx, r_mn, r_mx);
+					left_refs.push_back({ l_mn, l_mx, ref.tri_id });
+					right_refs.push_back({ r_mn, r_mx, ref.tri_id });
+					dups_used++;
+				} else {
+					// Budget exhausted: send to closer side
+					if (0.5f * (ref.mn[sp_axis] + ref.mx[sp_axis]) <= sp_plane) {
+						left_refs.push_back(ref);
+					} else {
+						right_refs.push_back(ref);
+					}
+				}
+			}
+		}
+
+		// Safety fallback if unsplitting emptied one side or made no progress
+		if (left_refs.empty() || right_refs.empty() ||
+			((int)left_refs.size() >= count && (int)right_refs.size() >= count)) {
+			left_refs.clear();
+			right_refs.clear();
+			const int half = count / 2;
+			left_refs.assign(refs.begin(), refs.begin() + half);
+			right_refs.assign(refs.begin() + half, refs.end());
+		} else {
+			const int net_dups = std::max(0, (int)left_refs.size() + (int)right_refs.size() - count);
+			spatial_budget = std::max(0, spatial_budget - net_dups);
+		}
+	} else {
+		// Object split
+		left_refs.reserve(count / 2 + 1);
+		right_refs.reserve(count / 2 + 1);
+		if (obj_axis != -1) {
+			for (int i = 0; i < count; i++) {
+				const float c = 0.5f * (refs[i].mn[obj_axis] + refs[i].mx[obj_axis]);
+				int b = int((c - obj_c_min) * obj_scale);
+				if (b >= NUM_OBJECT_BINS) b = NUM_OBJECT_BINS - 1;
+				else if (b < 0) b = 0;
+				if (b <= obj_split_bin) left_refs.push_back(refs[i]);
+				else right_refs.push_back(refs[i]);
+			}
+		}
+		if (left_refs.empty() || right_refs.empty()) {
+			left_refs.clear();
+			right_refs.clear();
+			const int half = count / 2;
+			left_refs.assign(refs.begin(), refs.begin() + half);
+			right_refs.assign(refs.begin() + half, refs.end());
+		}
+	}
+
+	// Free current node's ref vector before recursing to keep peak memory small
+	{
+		std::vector<TriRef>().swap(refs);
+	}
+
 	const int lch_id = node_count.fetch_add(2, std::memory_order_relaxed);
 	const int rch_id = lch_id + 1;
 	assert((lch_id & 1) == 0);
 	assert(rch_id < (int)glob_bvh_nodes.size());
 
-	node.left_first = lch_id;
-	node.count = 0;
-
-	if (count > 8192) {
-		std::thread l_thread([lch_id, l, mid, depth, &tri_ids, &tri_aabbs, &tri_centroids]() {
-			BuildRange(lch_id, l, mid, depth + 1, tri_ids, tri_aabbs, tri_centroids);
-		});
-		BuildRange(rch_id, mid + 1, r, depth + 1, tri_ids, tri_aabbs, tri_centroids);
-		l_thread.join();
-	} else {
-		BuildRange(lch_id, l, mid, depth + 1, tri_ids, tri_aabbs, tri_centroids);
-		BuildRange(rch_id, mid + 1, r, depth + 1, tri_ids, tri_aabbs, tri_centroids);
+	{
+		BVHNodeData& node = glob_bvh_nodes[id];
+		node.mn = b_mn;
+		node.mx = b_mx;
+		node.left_first = lch_id;
+		node.count = 0;
 	}
+
+	BuildNode(lch_id, left_refs, depth + 1, root_area, spatial_budget, leaf_tri_ids);
+	BuildNode(rch_id, right_refs, depth + 1, root_area, spatial_budget, leaf_tri_ids);
 }
 
 void BVHNode::Build() {
@@ -187,38 +484,40 @@ void BVHNode::Build() {
 		return;
 	}
 
+	// Allow up to 35% extra triangle references from SBVH spatial splits.
+	int spatial_budget = enable_sbvh ? std::max(64, n / 3) : 0;
+	const int max_refs = n + spatial_budget;
 	// Index 0 = root, index 1 = unused padding so sibling pairs (2,3), (4,5), ... are 64-byte aligned.
-	// A binary tree with n leaves has at most 2n - 1 nodes (+1 padding slot -> 2n).
-	const int max_nodes = std::max(2, 2 * n);
+	const int max_nodes = std::max(2, 2 * max_refs + 4);
 	glob_bvh_nodes.resize(max_nodes);
 	node_count.store(2, std::memory_order_relaxed);
 
-	// Reuse scratch buffers across frames to avoid repeated heap allocations
-	static std::vector<int> tri_ids;
-	static std::vector<AABB> tri_aabbs;
-	static std::vector<glm::vec3> tri_centroids;
+	static std::vector<int> leaf_tri_ids;
 	static std::vector<Triangle> sorted_triangles;
 
-	tri_ids.resize(n);
-	tri_aabbs.resize(n);
-	tri_centroids.resize(n);
+	std::vector<TriRef> root_refs(n);
+	glm::vec3 root_mn(FLT_MAX), root_mx(-FLT_MAX);
 	for (int i = 0; i < n; i++) {
-		tri_ids[i] = i;
 		AABB box;
 		box.AddTriangle(glob_triangles[i]);
-		tri_aabbs[i] = box;
-		tri_centroids[i] = 0.5f * (box.GetMn() + box.GetMx());
+		root_refs[i] = { box.GetMn(), box.GetMx(), i };
+		root_mn = glm::min(root_mn, box.GetMn());
+		root_mx = glm::max(root_mx, box.GetMx());
 	}
+	const float root_area = SurfaceArea(root_mn, root_mx);
 
-	BuildRange(0, 0, n - 1, 0, tri_ids, tri_aabbs, tri_centroids);
+	leaf_tri_ids.clear();
+	leaf_tri_ids.reserve(max_refs);
+
+	BuildNode(0, root_refs, 0, root_area, spatial_budget, leaf_tri_ids);
 
 	const int used_nodes = node_count.load(std::memory_order_relaxed);
 	glob_bvh_nodes.resize(used_nodes);
 
 	sorted_triangles.clear();
-	sorted_triangles.reserve(n);
-	for (int i = 0; i < n; i++) {
-		sorted_triangles.push_back(glob_triangles[tri_ids[i]]);
+	sorted_triangles.reserve(leaf_tri_ids.size());
+	for (const int tid : leaf_tri_ids) {
+		sorted_triangles.push_back(glob_triangles[tid]);
 	}
 	glob_triangles.swap(sorted_triangles);
 }

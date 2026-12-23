@@ -22,16 +22,25 @@ static_assert(sizeof(BVHNodeData) == 32, "BVHNodeData must be 32 bytes for std43
 
 class BVHNode {
 public:
+	// Toggle for A/B benchmarking Spatial-Split BVH (SBVH) vs standard object-split SAH.
+	static bool enable_sbvh;
 #pragma region buffer
 	static std::vector<BVHNodeData>glob_bvh_nodes;
 	static std::vector<Triangle>glob_triangles;
 #pragma endregion
 private:
+	struct TriRef {
+		glm::vec3 mn;
+		glm::vec3 mx;
+		int tri_id;
+	};
 	static std::atomic<int> node_count;
-	static void BuildRange(const int id, const int l, const int r, const int depth,
-		std::vector<int>& tri_ids,
-		const std::vector<AABB>& tri_aabbs,
-		const std::vector<glm::vec3>& tri_centroids);
+	static void BuildNode(const int id,
+		std::vector<TriRef>& refs,
+		const int depth,
+		const float root_area,
+		int& spatial_budget,
+		std::vector<int>& leaf_tri_ids);
 public:
 	static void ClearVectors();
 	static void Build();
