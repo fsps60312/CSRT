@@ -11,12 +11,8 @@ layout(rgba16f, binding = 0) uniform image2D img_output;
 // Scene Data Structures (packed in std430 layout by GPU::Padded in common/gpu.cpp)
 // ============================================================================
 
-// Hot traversal-only triangle geometry (48 bytes, precomputed edges e1/e2).
-struct TriangleGeom {
-	vec3 v0; float _pad0;
-	vec3 e1; float _pad1; // v1 - v0
-	vec3 e2; float _pad2; // v2 - v0
-};
+// Hot traversal-only triangle geometry is packed tightly as 9 floats (36 bytes) per triangle:
+//   [v0.x, v0.y, v0.z, e1.x, e1.y, e1.z, e2.x, e2.y, e2.z]
 // Cold shading-only triangle attributes (32 bytes, fetched once per shaded hit).
 struct TriangleAttr {
 	vec2 uv0;
@@ -34,31 +30,31 @@ struct Material{
 	float alpha;           // Opacity in [0, 1]: 1 = opaque, < 1 = translucent
 };
 
-// Compact 128-byte SoA 4-wide BVH node (matches BVH4NodeData in common/bvh_node.hpp).
-// Occupies 2 exact 64-byte L3 cache lines and tests all 4 children simultaneously via vec4 slabs.
+// Compact 64-byte SoA 4-wide BVH node with conservative FP16 child AABBs
+// (matches BVH4NodeData in common/bvh_node.hpp: ONE exact 64-byte L3 cache line!).
+// Bounds packing (each uint packs 2 half-floats via packHalf2x16):
+//   bx = (min_x[0..1], min_x[2..3], max_x[0..1], max_x[2..3])
+//   by = (min_y[0..1], min_y[2..3], max_y[0..1], max_y[2..3])
+//   bz = (min_z[0..1], min_z[2..3], max_z[0..1], max_z[2..3])
 // Child encoding:
 //   child[i] == 0 : empty slot (root is index 0, never referenced as a child)
 //   child[i] >  0 : internal BVH4 node index
 //   child[i] <  0 : leaf encoded as ~((count << 24) | first_tri)
 struct BVH4Node {
-	vec4  min_x;
-	vec4  min_y;
-	vec4  min_z;
-	vec4  max_x;
-	vec4  max_y;
-	vec4  max_z;
+	uvec4 bx;
+	uvec4 by;
+	uvec4 bz;
 	ivec4 child;
-	ivec4 _pad;
 };
 
 // Shader Storage Buffer Objects (SSBOs) uploaded from the CPU each frame (except textures,
 // which are only re-uploaded when new textures are lazily loaded):
-layout(std430,  binding = 0) buffer triangle_geom { TriangleGeom buf_tri_geom[]; };         // Hot geometry (v0, e1, e2) in BVH leaf order
-layout(std430,  binding = 1) buffer materials     { Material     buf_material[]; };         // Material table
-layout(std430,  binding = 2) buffer textures      { vec4         buf_texture[];  };         // Flattened RGBA pixels of all loaded textures
-layout(std430,  binding = 3) buffer lights        { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
-layout(std430,  binding = 4) buffer bvh_nodes     { BVH4Node     buf_bvh[];      };         // Compact 128-byte SoA BVH4 nodes (index 0 = root)
-layout(std430,  binding = 5) buffer triangle_attr { TriangleAttr buf_tri_attr[]; };         // Cold shading attributes (uv0..uv2, material_id)
+layout(std430,  binding = 0) readonly buffer triangle_geom { float        buf_tri_geom[]; };         // Tightly packed 36B (9 floats/tri) in BVH leaf order
+layout(std430,  binding = 1) readonly buffer materials     { Material     buf_material[]; };         // Material table
+layout(std430,  binding = 2) readonly buffer textures      { vec4         buf_texture[];  };         // Flattened RGBA pixels of all loaded textures
+layout(std430,  binding = 3) readonly buffer lights        { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
+layout(std430,  binding = 4) readonly buffer bvh_nodes     { BVH4Node     buf_bvh[];      };         // Compact 64-byte FP16 SoA BVH4 nodes (index 0 = root)
+layout(std430,  binding = 5) readonly buffer triangle_attr { TriangleAttr buf_tri_attr[]; };         // Cold shading attributes (uv0..uv2, material_id)
 
 const float PI    = acos(-1);
 // Largest representable 32-bit float; used as "no intersection / infinity".
@@ -118,28 +114,33 @@ float random_float(){
 void TriangleIntersect(inout Ray r, in int obj_id) {
 	// Skip the triangle we just passed through (prevents self-intersection on translucent surfaces)
 	if (obj_id == r.pre_obj) return;
-	const TriangleGeom geom = buf_tri_geom[obj_id];
+	const int base = obj_id * 9;
+
+	// Fetch edges e1, e2 first so backfacing triangles reject before reading v0
+	const vec3 e1 = vec3(buf_tri_geom[base + 3], buf_tri_geom[base + 4], buf_tri_geom[base + 5]);
+	const vec3 e2 = vec3(buf_tri_geom[base + 6], buf_tri_geom[base + 7], buf_tri_geom[base + 8]);
 
 	// det = dot(e1, cross(r.dir, e2)) == dot(cross(e1, e2), -r.dir)
 	// Positive det means the ray hits the front face; <= 0 means backface or parallel ray.
-	const vec3 pvec = cross(r.dir, geom.e2);
-	const float det = dot(geom.e1, pvec);
+	const vec3 pvec = cross(r.dir, e2);
+	const float det = dot(e1, pvec);
 	if (det <= 1e-8f) return;
 
 	const float inv_det = 1.0f / det;
-	const vec3 o = r.pos - geom.v0;
+	const vec3 v0 = vec3(buf_tri_geom[base + 0], buf_tri_geom[base + 1], buf_tri_geom[base + 2]);
+	const vec3 o = r.pos - v0;
 
 	// First barycentric coordinate s1 (weight of vertex v1); must lie in [0, 1]
 	const float s1 = dot(o, pvec) * inv_det;
 	if (s1 < 0.0f || s1 > 1.0f) return;
 
 	// Second barycentric coordinate s2 (weight of vertex v2); requires s2 >= 0 and s1 + s2 <= 1
-	const vec3 qvec = cross(o, geom.e1);
+	const vec3 qvec = cross(o, e1);
 	const float s2 = dot(r.dir, qvec) * inv_det;
 	if (s2 < 0.0f || s1 + s2 > 1.0f) return;
 
 	// Distance t along the ray; keep hit only if in front of origin and closer than current r.t
-	const float t = dot(geom.e2, qvec) * inv_det;
+	const float t = dot(e2, qvec) * inv_det;
 	if (t > 0.0f && t < r.t) {
 		r.obj = obj_id;
 		r.t   = t;
@@ -203,18 +204,21 @@ void BVHIntersect(inout Ray r) {
 				TriangleIntersect(r, i);
 			}
 		} else {
-			vec4 t1 = (buf_bvh[cur].min_x - r.pos.x) * inv_dir.x;
-			vec4 t2 = (buf_bvh[cur].max_x - r.pos.x) * inv_dir.x;
+			uvec4 b = buf_bvh[cur].bx;
+			vec4 t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.x) * inv_dir.x;
+			vec4 t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.x) * inv_dir.x;
 			vec4 tmin = min(t1, t2);
 			vec4 tmax = max(t1, t2);
 
-			t1 = (buf_bvh[cur].min_y - r.pos.y) * inv_dir.y;
-			t2 = (buf_bvh[cur].max_y - r.pos.y) * inv_dir.y;
+			b = buf_bvh[cur].by;
+			t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.y) * inv_dir.y;
+			t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.y) * inv_dir.y;
 			tmin = max(tmin, min(t1, t2));
 			tmax = min(tmax, max(t1, t2));
 
-			t1 = (buf_bvh[cur].min_z - r.pos.z) * inv_dir.z;
-			t2 = (buf_bvh[cur].max_z - r.pos.z) * inv_dir.z;
+			b = buf_bvh[cur].bz;
+			t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.z) * inv_dir.z;
+			t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.z) * inv_dir.z;
 			tmin = max(tmin, min(t1, t2));
 			tmax = min(tmax, max(t1, t2));
 
@@ -307,18 +311,21 @@ bool HitTest(in Ray r) {
 				if (r.t != initial_t) return true; // Occluder found -> early exit
 			}
 		} else {
-			vec4 t1 = (buf_bvh[cur].min_x - r.pos.x) * inv_dir.x;
-			vec4 t2 = (buf_bvh[cur].max_x - r.pos.x) * inv_dir.x;
+			uvec4 b = buf_bvh[cur].bx;
+			vec4 t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.x) * inv_dir.x;
+			vec4 t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.x) * inv_dir.x;
 			vec4 tmin = min(t1, t2);
 			vec4 tmax = max(t1, t2);
 
-			t1 = (buf_bvh[cur].min_y - r.pos.y) * inv_dir.y;
-			t2 = (buf_bvh[cur].max_y - r.pos.y) * inv_dir.y;
+			b = buf_bvh[cur].by;
+			t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.y) * inv_dir.y;
+			t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.y) * inv_dir.y;
 			tmin = max(tmin, min(t1, t2));
 			tmax = min(tmax, max(t1, t2));
 
-			t1 = (buf_bvh[cur].min_z - r.pos.z) * inv_dir.z;
-			t2 = (buf_bvh[cur].max_z - r.pos.z) * inv_dir.z;
+			b = buf_bvh[cur].bz;
+			t1 = (vec4(unpackHalf2x16(b.x), unpackHalf2x16(b.y)) - r.pos.z) * inv_dir.z;
+			t2 = (vec4(unpackHalf2x16(b.z), unpackHalf2x16(b.w)) - r.pos.z) * inv_dir.z;
 			tmin = max(tmin, min(t1, t2));
 			tmax = min(tmax, max(t1, t2));
 
@@ -353,8 +360,10 @@ void Intersect(inout Ray r){
 	BVHIntersect(r);
 	if(r.obj != -1)
 	{
-		const TriangleGeom geom = buf_tri_geom[r.obj];
-		r.n = normalize(cross(geom.e1, geom.e2));
+		const int base = r.obj * 9;
+		const vec3 e1 = vec3(buf_tri_geom[base + 3], buf_tri_geom[base + 4], buf_tri_geom[base + 5]);
+		const vec3 e2 = vec3(buf_tri_geom[base + 6], buf_tri_geom[base + 7], buf_tri_geom[base + 8]);
+		r.n = normalize(cross(e1, e2));
 		r.pos+=r.dir*r.t;
 	}
 }

@@ -53,6 +53,37 @@ namespace {
 		return SurfaceArea(ov_mn, ov_mx);
 	}
 
+	// Conservative float32 -> IEEE-754 binary16 conversion for watertight AABBs:
+	//   round_down = true  -> guarantees HalfToFloat(h) <= f (for AABB min)
+	//   round_down = false -> guarantees HalfToFloat(h) >= f (for AABB max)
+	inline uint16_t FloatToHalfConservative(const float f, const bool round_down) {
+		constexpr float HALF_MAX = 65504.0f;
+		if (f <= -HALF_MAX) return round_down ? 0xFC00u : 0xFBFFu; // -Inf or -65504
+		if (f >=  HALF_MAX) return round_down ? 0x7BFFu : 0x7C00u; // +65504 or +Inf
+
+		uint16_t h = static_cast<uint16_t>(glm::packHalf2x16(glm::vec2(f, 0.0f)) & 0xFFFFu);
+		const float back = glm::unpackHalf2x16(static_cast<uint32_t>(h)).x;
+
+		if (round_down) {
+			if (back > f) {
+				if ((h & 0x7FFFu) == 0u)      h = 0x8001u;
+				else if ((h & 0x8000u) == 0u) h--;
+				else                          h++;
+			}
+		} else {
+			if (back < f) {
+				if ((h & 0x7FFFu) == 0u)      h = 0x0001u;
+				else if ((h & 0x8000u) == 0u) h++;
+				else                          h--;
+			}
+		}
+		return h;
+	}
+
+	inline uint32_t PackHalfPair(const uint16_t lo, const uint16_t hi) {
+		return static_cast<uint32_t>(lo) | (static_cast<uint32_t>(hi) << 16u);
+	}
+
 	// Clips a triangle's current reference AABB against an axis-aligned split plane.
 	// Uses exact triangle-edge intersections tightened against the reference's existing box.
 	inline void SplitTriangleBox(
@@ -203,14 +234,17 @@ int BVHNode::CollapseToBVH4(const int bvh2_id) {
 	}
 
 	BVH4NodeData out;
+	uint16_t mnx[4] = { 0, 0, 0, 0 }, mxx[4] = { 0, 0, 0, 0 };
+	uint16_t mny[4] = { 0, 0, 0, 0 }, mxy[4] = { 0, 0, 0, 0 };
+	uint16_t mnz[4] = { 0, 0, 0, 0 }, mxz[4] = { 0, 0, 0, 0 };
 	for (int k = 0; k < num_children; k++) {
 		const BVHNodeData& cn = glob_bvh_nodes[children2[k]];
-		out.min_x[k] = cn.mn.x;
-		out.min_y[k] = cn.mn.y;
-		out.min_z[k] = cn.mn.z;
-		out.max_x[k] = cn.mx.x;
-		out.max_y[k] = cn.mx.y;
-		out.max_z[k] = cn.mx.z;
+		mnx[k] = FloatToHalfConservative(cn.mn.x, true);
+		mny[k] = FloatToHalfConservative(cn.mn.y, true);
+		mnz[k] = FloatToHalfConservative(cn.mn.z, true);
+		mxx[k] = FloatToHalfConservative(cn.mx.x, false);
+		mxy[k] = FloatToHalfConservative(cn.mx.y, false);
+		mxz[k] = FloatToHalfConservative(cn.mx.z, false);
 		if (cn.count > 0) {
 			assert(cn.count <= 127 && cn.left_first <= 0xFFFFFF);
 			const uint32_t packed = (static_cast<uint32_t>(cn.count) << 24u) | static_cast<uint32_t>(cn.left_first);
@@ -219,6 +253,12 @@ int BVHNode::CollapseToBVH4(const int bvh2_id) {
 			out.child[k] = CollapseToBVH4(children2[k]);
 		}
 	}
+	out.bx = glm::uvec4(PackHalfPair(mnx[0], mnx[1]), PackHalfPair(mnx[2], mnx[3]),
+	                    PackHalfPair(mxx[0], mxx[1]), PackHalfPair(mxx[2], mxx[3]));
+	out.by = glm::uvec4(PackHalfPair(mny[0], mny[1]), PackHalfPair(mny[2], mny[3]),
+	                    PackHalfPair(mxy[0], mxy[1]), PackHalfPair(mxy[2], mxy[3]));
+	out.bz = glm::uvec4(PackHalfPair(mnz[0], mnz[1]), PackHalfPair(mnz[2], mnz[3]),
+	                    PackHalfPair(mxz[0], mxz[1]), PackHalfPair(mxz[2], mxz[3]));
 
 	glob_bvh4_nodes[my_id] = out;
 	return my_id;

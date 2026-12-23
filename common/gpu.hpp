@@ -21,14 +21,14 @@
 
 
 
-// Compact std430-aligned triangle buffers split into hot traversal geometry (48 B)
-// and cold shading attributes (32 B) so BVH traversal never fetches UVs/material IDs.
-struct alignas(16) TriangleGeomData {
-	glm::vec3 v0; float _pad0 = 0.0f;
-	glm::vec3 e1; float _pad1 = 0.0f; // v1 - v0
-	glm::vec3 e2; float _pad2 = 0.0f; // v2 - v0
+// Compact std430-aligned triangle buffers split into tightly packed 36-byte
+// traversal geometry (9 floats, read via flat float[] SSBO) and cold 32-byte shading attributes.
+struct TriangleGeomData {
+	glm::vec3 v0;
+	glm::vec3 e1; // v1 - v0
+	glm::vec3 e2; // v2 - v0
 };
-static_assert(sizeof(TriangleGeomData) == 48, "TriangleGeomData must be 48 bytes for std430");
+static_assert(sizeof(TriangleGeomData) == 36, "TriangleGeomData must be 36 bytes (9 tightly packed floats)");
 
 struct alignas(8) TriangleAttrData {
 	glm::vec2 uv0;

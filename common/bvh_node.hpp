@@ -1,5 +1,6 @@
 #pragma once
 #include<glm/glm.hpp>
+#include<glm/packing.hpp>
 #include<common/aabb.hpp>
 #include<common/triangle.hpp>
 #include<common/material.hpp>
@@ -8,6 +9,7 @@
 #include<cmath>
 #include<algorithm>
 #include<cfloat>
+#include<cstdint>
 #include<cassert>
 
 // Compact 32-byte binary BVH node (intermediate tree built by SBVH/SAH).
@@ -19,22 +21,23 @@ struct alignas(16) BVHNodeData {
 };
 static_assert(sizeof(BVHNodeData) == 32, "BVHNodeData must be 32 bytes for std430 alignment");
 
-// Compact 128-byte SoA 4-wide BVH node matching GLSL std430 layout (exact 2 x 64-byte L3 cache lines).
+// Compact 64-byte SoA 4-wide BVH node with conservative FP16 child AABBs
+// (occupies ONE exact 64-byte L3 cache line for all 4 children).
+// Bounds packing (each uint packs 2 half-floats via packHalf2x16):
+//   bx = (min_x[0..1], min_x[2..3], max_x[0..1], max_x[2..3])
+//   by = (min_y[0..1], min_y[2..3], max_y[0..1], max_y[2..3])
+//   bz = (min_z[0..1], min_z[2..3], max_z[0..1], max_z[2..3])
 // Child encoding:
 //   child[i] == 0 : empty slot (root is index 0, never referenced as a child)
 //   child[i] >  0 : internal BVH4 node index
 //   child[i] <  0 : leaf encoded as ~((count << 24) | first_tri)
 struct alignas(16) BVH4NodeData {
-	glm::vec4 min_x = glm::vec4(0.0f);
-	glm::vec4 min_y = glm::vec4(0.0f);
-	glm::vec4 min_z = glm::vec4(0.0f);
-	glm::vec4 max_x = glm::vec4(0.0f);
-	glm::vec4 max_y = glm::vec4(0.0f);
-	glm::vec4 max_z = glm::vec4(0.0f);
+	glm::uvec4 bx = glm::uvec4(0u);
+	glm::uvec4 by = glm::uvec4(0u);
+	glm::uvec4 bz = glm::uvec4(0u);
 	glm::ivec4 child = glm::ivec4(0);
-	glm::ivec4 _pad  = glm::ivec4(0);
 };
-static_assert(sizeof(BVH4NodeData) == 128, "BVH4NodeData must be 128 bytes for 64B cache-line alignment");
+static_assert(sizeof(BVH4NodeData) == 64, "BVH4NodeData must be 64 bytes (1 L3 cache line)");
 
 class BVHNode {
 public:
