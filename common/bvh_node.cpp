@@ -3,6 +3,7 @@
 bool BVHNode::enable_sbvh = true;
 std::atomic<int> BVHNode::node_count(0);
 std::vector<BVHNodeData>BVHNode::glob_bvh_nodes;
+std::vector<BVH4NodeData>BVHNode::glob_bvh4_nodes;
 std::vector<Triangle>BVHNode::glob_triangles;
 
 namespace {
@@ -125,6 +126,7 @@ namespace {
 
 void BVHNode::ClearVectors() {
 	glob_bvh_nodes.clear();
+	glob_bvh4_nodes.clear();
 	glob_triangles.clear();
 }
 
@@ -139,6 +141,87 @@ int BVHNode::Verify(const int id, const int depth, int& max_depth) {
 	assert((node.left_first & 1) == 0);
 	assert(node.left_first + 1 < (int)glob_bvh_nodes.size());
 	return 1 + Verify(node.left_first, depth + 1, max_depth) + Verify(node.left_first + 1, depth + 1, max_depth);
+}
+
+int BVHNode::VerifyBVH4(const int id, const int depth, int& max_depth) {
+	max_depth = std::max(max_depth, depth);
+	assert(id >= 0 && id < (int)glob_bvh4_nodes.size());
+	const BVH4NodeData& node = glob_bvh4_nodes[id];
+	int visited = 1;
+	for (int k = 0; k < 4; k++) {
+		const int c = node.child[k];
+		if (c == 0) continue;
+		if (c < 0) {
+			const uint32_t u = ~static_cast<uint32_t>(c);
+			const int first = int(u & 0xFFFFFFu);
+			const int cnt = int(u >> 24u);
+			assert(cnt > 0 && cnt <= 127);
+			assert(first >= 0 && first + cnt <= (int)glob_triangles.size());
+			max_depth = std::max(max_depth, depth + 1);
+		} else {
+			assert(c < (int)glob_bvh4_nodes.size());
+			visited += VerifyBVH4(c, depth + 1, max_depth);
+		}
+	}
+	return visited;
+}
+
+int BVHNode::CollapseToBVH4(const int bvh2_id) {
+	const int my_id = (int)glob_bvh4_nodes.size();
+	glob_bvh4_nodes.emplace_back();
+
+	const BVHNodeData& root2 = glob_bvh_nodes[bvh2_id];
+	int children2[4];
+	int num_children = 0;
+
+	if (root2.count > 0) {
+		// Degenerate tiny scene where the BVH2 root is itself a leaf
+		children2[num_children++] = bvh2_id;
+	} else {
+		children2[num_children++] = root2.left_first;
+		children2[num_children++] = root2.left_first + 1;
+
+		// Greedily expand the largest-surface-area internal child up to 4 children (SAH-optimal collapse)
+		while (num_children < 4) {
+			int best_slot = -1;
+			float best_area = -1.0f;
+			for (int i = 0; i < num_children; i++) {
+				const BVHNodeData& cn = glob_bvh_nodes[children2[i]];
+				if (cn.count == 0) {
+					const float area = SurfaceArea(cn.mn, cn.mx);
+					if (area > best_area) {
+						best_area = area;
+						best_slot = i;
+					}
+				}
+			}
+			if (best_slot == -1) break;
+			const BVHNodeData& exp = glob_bvh_nodes[children2[best_slot]];
+			children2[best_slot] = exp.left_first;
+			children2[num_children++] = exp.left_first + 1;
+		}
+	}
+
+	BVH4NodeData out;
+	for (int k = 0; k < num_children; k++) {
+		const BVHNodeData& cn = glob_bvh_nodes[children2[k]];
+		out.min_x[k] = cn.mn.x;
+		out.min_y[k] = cn.mn.y;
+		out.min_z[k] = cn.mn.z;
+		out.max_x[k] = cn.mx.x;
+		out.max_y[k] = cn.mx.y;
+		out.max_z[k] = cn.mx.z;
+		if (cn.count > 0) {
+			assert(cn.count <= 127 && cn.left_first <= 0xFFFFFF);
+			const uint32_t packed = (static_cast<uint32_t>(cn.count) << 24u) | static_cast<uint32_t>(cn.left_first);
+			out.child[k] = static_cast<int>(~packed);
+		} else {
+			out.child[k] = CollapseToBVH4(children2[k]);
+		}
+	}
+
+	glob_bvh4_nodes[my_id] = out;
+	return my_id;
 }
 
 void BVHNode::BuildNode(
@@ -481,6 +564,7 @@ void BVHNode::Build() {
 	const int n = (int)glob_triangles.size();
 	if (n == 0) {
 		glob_bvh_nodes.assign(2, BVHNodeData());
+		glob_bvh4_nodes.assign(1, BVH4NodeData());
 		return;
 	}
 
@@ -520,4 +604,9 @@ void BVHNode::Build() {
 		sorted_triangles.push_back(glob_triangles[tid]);
 	}
 	glob_triangles.swap(sorted_triangles);
+
+	// Collapse binary SBVH/SAH tree into 4-wide SoA BVH4 for GPU traversal
+	glob_bvh4_nodes.clear();
+	glob_bvh4_nodes.reserve(std::max(1, used_nodes / 2));
+	CollapseToBVH4(0);
 }

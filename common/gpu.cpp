@@ -113,6 +113,11 @@ void GPU::RebuildBVH() {
 		const int v = BVHNode::Verify(0, 0, max_depth);
 		assert(v + 1 == (int)BVHNode::glob_bvh_nodes.size());
 		assert(max_depth <= 31);
+
+		int max_depth4 = 0;
+		const int v4 = BVHNode::VerifyBVH4(0, 0, max_depth4);
+		assert(v4 == (int)BVHNode::glob_bvh4_nodes.size());
+		assert(max_depth4 <= 16);
 	}
 #endif
 }
@@ -128,7 +133,7 @@ void GPU::SendStorageBuffers() const {
 	{
 		const std::vector<Triangle>& triangles = BVHNode::glob_triangles;
 		const std::vector<Material>& materials = Material::glob_materials;
-		const std::vector<BVHNodeData>& bvh_nodes = BVHNode::glob_bvh_nodes;
+		const std::vector<BVH4NodeData>& bvh4_nodes = BVHNode::glob_bvh4_nodes;
 
 		const GLenum dynamic_usage = GL_STREAM_DRAW;
 
@@ -166,7 +171,7 @@ void GPU::SendStorageBuffers() const {
 		glBufferData(GL_SHADER_STORAGE_BUFFER, 4U * padded_lights.size(), padded_lights.data(), dynamic_usage); gl_check_error();
 
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, bvhBuffer); gl_check_error();
-		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(BVHNodeData) * bvh_nodes.size(), bvh_nodes.data(), dynamic_usage); gl_check_error();
+		glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(BVH4NodeData) * bvh4_nodes.size(), bvh4_nodes.data(), dynamic_usage); gl_check_error();
 	}
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, triGeomBuffer); gl_check_error();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, materialsBuffer); gl_check_error();

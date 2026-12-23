@@ -34,13 +34,21 @@ struct Material{
 	float alpha;           // Opacity in [0, 1]: 1 = opaque, < 1 = translucent
 };
 
-// Compact 32-byte BVH node (matches BVHNodeData in common/bvh_node.hpp).
-// Sibling pairs (2k, 2k+1) share a single 64-byte GPU cache line.
-struct BVHNode {
-	vec3 mn;         // AABB min corner
-	int  left_first; // internal (count == 0): left child index (right is left_first + 1); leaf (count > 0): first triangle index
-	vec3 mx;         // AABB max corner
-	int  count;      // 0 = internal node; > 0 = leaf triangle count
+// Compact 128-byte SoA 4-wide BVH node (matches BVH4NodeData in common/bvh_node.hpp).
+// Occupies 2 exact 64-byte L3 cache lines and tests all 4 children simultaneously via vec4 slabs.
+// Child encoding:
+//   child[i] == 0 : empty slot (root is index 0, never referenced as a child)
+//   child[i] >  0 : internal BVH4 node index
+//   child[i] <  0 : leaf encoded as ~((count << 24) | first_tri)
+struct BVH4Node {
+	vec4  min_x;
+	vec4  min_y;
+	vec4  min_z;
+	vec4  max_x;
+	vec4  max_y;
+	vec4  max_z;
+	ivec4 child;
+	ivec4 _pad;
 };
 
 // Shader Storage Buffer Objects (SSBOs) uploaded from the CPU each frame (except textures,
@@ -49,7 +57,7 @@ layout(std430,  binding = 0) buffer triangle_geom { TriangleGeom buf_tri_geom[];
 layout(std430,  binding = 1) buffer materials     { Material     buf_material[]; };         // Material table
 layout(std430,  binding = 2) buffer textures      { vec4         buf_texture[];  };         // Flattened RGBA pixels of all loaded textures
 layout(std430,  binding = 3) buffer lights        { int light_count; vec4 buf_light[]; };   // Point lights: xyz = world pos, w = intensity/power
-layout(std430,  binding = 4) buffer bvh_nodes     { BVHNode      buf_bvh[];      };         // Compact 32-byte BVH nodes (index 0 = root)
+layout(std430,  binding = 4) buffer bvh_nodes     { BVH4Node     buf_bvh[];      };         // Compact 128-byte SoA BVH4 nodes (index 0 = root)
 layout(std430,  binding = 5) buffer triangle_attr { TriangleAttr buf_tri_attr[]; };         // Cold shading attributes (uv0..uv2, material_id)
 
 const float PI    = acos(-1);
@@ -148,79 +156,89 @@ vec3 SafeInvDir(in vec3 dir) {
 	);
 }
 
-// Slab-method ray-AABB intersection over the interval [0, max_t].
-// Returns the entry distance (>= 0) if the ray hits the box, or FLT_MAX on miss.
-float AABBIntersect(in vec3 ray_pos, in vec3 inv_dir, in float max_t, in vec3 aabb_min, in vec3 aabb_max) {
-	// Distance to the near/far planes along each axis (x, y, z)
-	const vec3 v1 = (aabb_min - ray_pos) * inv_dir;
-	const vec3 v2 = (aabb_max - ray_pos) * inv_dir;
-	const vec3 mn = min(v1, v2); // Entry t for each axis slab
-	const vec3 mx = max(v1, v2); // Exit  t for each axis slab
-	// Clamping mn_v >= 0 rejects boxes completely behind the ray;
-	// clamping mx_v <= max_t rejects boxes farther than the current closest hit.
-	const float mn_v = max(max(mn.x, mn.y), max(mn.z, 0.0f));
-	const float mx_v = min(min(mx.x, mx.y), min(mx.z, max_t));
-	return mn_v <= mx_v ? mn_v : FLT_MAX;
-}
-
 // ============================================================================
-// Compact Register-Stack BVH Traversal
+// 4-Wide SoA BVH4 Traversal
 // ============================================================================
 // Tree layout invariants guaranteed by BVHNode::Build() (common/bvh_node.cpp):
-//   - Index 0 is the root node; index 1 is unused padding so every sibling pair
-//     (left_first, left_first + 1) starts on a 64-byte cache-line boundary.
-//   - Maximum depth is capped at 31, so a fixed 32-entry stack never overflows.
-//   - Both children are loaded together from one cache line; the nearer child is
-//     descended directly in registers while (far_id, far_t) is pushed so distant
-//     subtrees can be culled on pop with `stack_t[sp] < r.t` (zero extra fetches).
+//   - Index 0 is the root BVH4Node (never referenced as a child, so child == 0 is empty).
+//   - Negative child values encode leaves: uint u = uint(~child);
+//     first_tri = int(u & 0xFFFFFFu), count = int(u >> 24u).
+//   - All 4 child AABBs are tested simultaneously using vec4 slab arithmetic;
+//     hits are ordered farthest-to-nearest on the stack so the nearest child is
+//     descended first and distant subtrees are culled on pop with `stack_t[sp] < r.t`.
 
-// Closest-hit BVH traversal: finds the nearest triangle along ray `r`.
+// Closest-hit BVH4 traversal: finds the nearest triangle along ray `r`.
 void BVHIntersect(inout Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
-	BVHNode node = buf_bvh[0];
-	// Early-out for rays that miss the entire scene bounding box (e.g., sky pixels)
-	if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return;
-
 	int   stack[32];
 	float stack_t[32];
 	int   sp = 0;
 
+	int cur = 0;
 	while (true) {
-		if (node.count > 0) {
-			// Leaf node: test all triangles in its contiguous range
-			const int end = node.left_first + node.count;
-			for (int i = node.left_first; i < end; i++) {
+		if (cur < 0) {
+			// Leaf node: unpack contiguous triangle range
+			const uint u = uint(~cur);
+			const int first = int(u & 0xFFFFFFu);
+			const int end   = first + int(u >> 24u);
+			for (int i = first; i < end; i++) {
 				TriangleIntersect(r, i);
 			}
 		} else {
-			// Fetch both sibling children (adjacent 64-byte cache line)
-			const int left_id = node.left_first;
-			const BVHNode left_node  = buf_bvh[left_id];
-			const BVHNode right_node = buf_bvh[left_id + 1];
-			const float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
-			const float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+			const BVH4Node n = buf_bvh[cur];
+			const vec4 tx1 = (n.min_x - r.pos.x) * inv_dir.x;
+			const vec4 tx2 = (n.max_x - r.pos.x) * inv_dir.x;
+			vec4 tmin = min(tx1, tx2);
+			vec4 tmax = max(tx1, tx2);
 
-			const bool hit_x = (tx != FLT_MAX);
-			const bool hit_y = (ty != FLT_MAX);
-			if (hit_x && hit_y) {
-				// Descend nearer child in registers; push farther child + entry distance
-				if (tx <= ty) {
-					stack[sp] = left_id + 1;
-					stack_t[sp] = ty;
-					sp++;
-					node = left_node;
-				} else {
-					stack[sp] = left_id;
-					stack_t[sp] = tx;
-					sp++;
-					node = right_node;
+			const vec4 ty1 = (n.min_y - r.pos.y) * inv_dir.y;
+			const vec4 ty2 = (n.max_y - r.pos.y) * inv_dir.y;
+			tmin = max(tmin, min(ty1, ty2));
+			tmax = min(tmax, max(ty1, ty2));
+
+			const vec4 tz1 = (n.min_z - r.pos.z) * inv_dir.z;
+			const vec4 tz2 = (n.max_z - r.pos.z) * inv_dir.z;
+			tmin = max(tmin, min(tz1, tz2));
+			tmax = min(tmax, max(tz1, tz2));
+
+			tmin = max(tmin, vec4(0.0f));
+			tmax = min(tmax, vec4(r.t));
+
+			// Push all hitting children onto the stack (child == 0 marks an empty slot)
+			const int base_sp = sp;
+			if (n.child.x != 0 && tmin.x <= tmax.x) { stack[sp] = n.child.x; stack_t[sp] = tmin.x; sp++; }
+			if (n.child.y != 0 && tmin.y <= tmax.y) { stack[sp] = n.child.y; stack_t[sp] = tmin.y; sp++; }
+			if (n.child.z != 0 && tmin.z <= tmax.z) { stack[sp] = n.child.z; stack_t[sp] = tmin.z; sp++; }
+			if (n.child.w != 0 && tmin.w <= tmax.w) { stack[sp] = n.child.w; stack_t[sp] = tmin.w; sp++; }
+
+			const int hits = sp - base_sp;
+			if (hits > 0) {
+				if (hits == 2) {
+					if (stack_t[base_sp] < stack_t[base_sp + 1]) {
+						const int   tmp_c = stack[base_sp];
+						const float tmp_t = stack_t[base_sp];
+						stack[base_sp]     = stack[base_sp + 1];
+						stack_t[base_sp]   = stack_t[base_sp + 1];
+						stack[base_sp + 1] = tmp_c;
+						stack_t[base_sp + 1] = tmp_t;
+					}
+				} else if (hits > 2) {
+					// Descending insertion sort on 3..4 entries so nearest child sits on top (sp - 1)
+					for (int i = base_sp + 1; i < sp; i++) {
+						const int   kc = stack[i];
+						const float kt = stack_t[i];
+						int j = i - 1;
+						while (j >= base_sp && stack_t[j] < kt) {
+							stack[j + 1]   = stack[j];
+							stack_t[j + 1] = stack_t[j];
+							j--;
+						}
+						stack[j + 1]   = kc;
+						stack_t[j + 1] = kt;
+					}
 				}
-				continue;
-			} else if (hit_x) {
-				node = left_node;
-				continue;
-			} else if (hit_y) {
-				node = right_node;
+				sp--;
+				cur = stack[sp];
 				continue;
 			}
 		}
@@ -230,7 +248,7 @@ void BVHIntersect(inout Ray r) {
 		while (sp > 0) {
 			sp--;
 			if (stack_t[sp] < r.t) {
-				node = buf_bvh[stack[sp]];
+				cur = stack[sp];
 				popped = true;
 				break;
 			}
@@ -239,53 +257,52 @@ void BVHIntersect(inout Ray r) {
 	}
 }
 
-// Any-hit BVH traversal used for shadow rays: returns true as soon as ANY triangle
+// Any-hit BVH4 traversal used for shadow rays: returns true as soon as ANY triangle
 // blocks the ray closer than r.t (the distance to the light).
 bool HitTest(in Ray r) {
 	const vec3 inv_dir = SafeInvDir(r.dir);
-	BVHNode node = buf_bvh[0];
-	if (AABBIntersect(r.pos, inv_dir, r.t, node.mn, node.mx) == FLT_MAX) return false;
-
 	int stack[32];
 	int sp = 0;
 	const float initial_t = r.t;
 
+	int cur = 0;
 	while (true) {
-		if (node.count > 0) {
-			const int end = node.left_first + node.count;
-			for (int i = node.left_first; i < end; i++) {
+		if (cur < 0) {
+			const uint u = uint(~cur);
+			const int first = int(u & 0xFFFFFFu);
+			const int end   = first + int(u >> 24u);
+			for (int i = first; i < end; i++) {
 				TriangleIntersect(r, i);
 				if (r.t != initial_t) return true; // Occluder found -> early exit
 			}
 		} else {
-			const int left_id = node.left_first;
-			const BVHNode left_node  = buf_bvh[left_id];
-			const BVHNode right_node = buf_bvh[left_id + 1];
-			const float tx = AABBIntersect(r.pos, inv_dir, r.t, left_node.mn, left_node.mx);
-			const float ty = AABBIntersect(r.pos, inv_dir, r.t, right_node.mn, right_node.mx);
+			const BVH4Node n = buf_bvh[cur];
+			const vec4 tx1 = (n.min_x - r.pos.x) * inv_dir.x;
+			const vec4 tx2 = (n.max_x - r.pos.x) * inv_dir.x;
+			vec4 tmin = min(tx1, tx2);
+			vec4 tmax = max(tx1, tx2);
 
-			const bool hit_x = (tx != FLT_MAX);
-			const bool hit_y = (ty != FLT_MAX);
-			if (hit_x && hit_y) {
-				if (tx <= ty) {
-					stack[sp++] = left_id + 1;
-					node = left_node;
-				} else {
-					stack[sp++] = left_id;
-					node = right_node;
-				}
-				continue;
-			} else if (hit_x) {
-				node = left_node;
-				continue;
-			} else if (hit_y) {
-				node = right_node;
-				continue;
-			}
+			const vec4 ty1 = (n.min_y - r.pos.y) * inv_dir.y;
+			const vec4 ty2 = (n.max_y - r.pos.y) * inv_dir.y;
+			tmin = max(tmin, min(ty1, ty2));
+			tmax = min(tmax, max(ty1, ty2));
+
+			const vec4 tz1 = (n.min_z - r.pos.z) * inv_dir.z;
+			const vec4 tz2 = (n.max_z - r.pos.z) * inv_dir.z;
+			tmin = max(tmin, min(tz1, tz2));
+			tmax = min(tmax, max(tz1, tz2));
+
+			tmin = max(tmin, vec4(0.0f));
+			tmax = min(tmax, vec4(r.t));
+
+			if (n.child.x != 0 && tmin.x <= tmax.x) stack[sp++] = n.child.x;
+			if (n.child.y != 0 && tmin.y <= tmax.y) stack[sp++] = n.child.y;
+			if (n.child.z != 0 && tmin.z <= tmax.z) stack[sp++] = n.child.z;
+			if (n.child.w != 0 && tmin.w <= tmax.w) stack[sp++] = n.child.w;
 		}
 
 		if (sp == 0) return false;
-		node = buf_bvh[stack[--sp]];
+		cur = stack[--sp];
 	}
 }
 
