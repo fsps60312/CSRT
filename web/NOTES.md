@@ -1,4 +1,4 @@
-# CSRT WebGL 2 Port — Technical Notes
+# CSRT WebGPU / WebGL 2 Port — Technical Notes
 
 Reference notes for maintaining `web/index.html` without re-introducing desktop/mobile regressions.
 
@@ -7,11 +7,14 @@ Reference notes for maintaining `web/index.html` without re-introducing desktop/
 - **Single self-contained HTML file**: `web/index.html` must stay zero-dependency and standalone so it can be opened locally or embedded directly in a Blogspot HTML post.
 - **Blogspot snippet markers**: Keep everything needed to run the widget strictly between `<!-- BLOGSPOT SNIPPET START ... -->` and `<!-- BLOGSPOT SNIPPET END -->`. Scope all CSS under `#csrt-root` / `#csrt-*` / `.csrt-*` so it does not leak into the host blog theme.
 - **Embedded assets**: `Copper.png`, `Soil.png`, and `GasStation.obj` are inlined at the top of `<script>` (`ASSET_COPPER_PNG`, `ASSET_SOIL_PNG`, `ASSET_GAS_VERTS`, `ASSET_GAS_FACES`).
+- **Dual GPU backends (WebGPU primary + automatic WebGL 2 fallback)**:
+  - **WebGPU (`WebGPURenderer`, default when `navigator.gpu` is available)**: Real WGSL `@compute @workgroup_size(8, 8)` ray tracer reading 1D storage buffers with **64-byte conservative `fp16` SoA BVH4** (`unpack2x16float`), **36-byte packed `TriangleGeom`** (with deferred `v0` backface fetch), writing to an `rgba8unorm` storage texture and blitting via a 3-vertex fullscreen triangle.
+  - **WebGL 2 (`WebGL2Renderer`, automatic fallback & A/B baseline)**: Fullscreen fragment shader (`FS_SRC`) reading 1024-wide `RGBA32F` data textures via `texelFetch`.
+  - Users can switch live via the `GPU:` toolbar dropdown (which swaps a fresh `<canvas>` since HTML5 canvases cannot change context type) or via `?renderer=webgl2` / `?renderer=webgpu`.
 - **Ported C++ architecture**:
   - Synchronized 4-phase adaptive physics loop (`ResetForces` → `ComputeForces` → `GetMaxSafeDt` → `UpdateVelocity` → `UpdatePosition`), followed by once-per-frame `PrepareRender`.
   - Persistent off-screen block state via `block_lookup`.
-  - Binned SAH BVH with leaf size 4, split `u_tri_geom` / `u_tri_attr` data textures, back-facing shadow ray skip, and light attenuation cutoff (`< 0.01`).
-  - WebGL 2 lacks compute shaders and SSBOs, so the ray tracer runs in a full-screen triangle fragment shader (`FS_SRC`) reading 1024-wide `RGBA32F` data textures via `texelFetch`.
+  - Binned SAH BVH with leaf size 4 (collapsed top-down into 64B `fp16` BVH4 in WebGPU mode), split hot geometry / cold attributes, back-facing shadow ray skip, and light attenuation cutoff (`< 0.01`).
 
 ## Mobile GPU / Shader Gotchas (Do Not Regress)
 
